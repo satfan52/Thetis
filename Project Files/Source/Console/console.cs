@@ -45303,10 +45303,15 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     {
                         // H1: the sub receiver of RX1 has its own frequency with RX2 on or off, so
                         // aiming its channel from VFO B here is what made VFO B steer SubRX1
+                        bool h1SubRunA = chkEnableMultiRX.Checked;
+                        double h1FiltLowA = h1SubRunA ? Display.SubRX1FilterLow : Display.RX1FilterLow;
+                        double h1FiltHighA = h1SubRunA ? Display.SubRX1FilterHigh : Display.RX1FilterHigh;
+                        double h1OscMinA = h1SubRunA ? SubOscMin : H1SplitTxOscMin;
+                        double h1OscMaxA = h1SubRunA ? SubOscMax : H1SplitTxOscMax;
                         int diff = (int)((VFOASubFreq - VFOAFreq) * 1e6);
                         if (chkRIT.Checked && !_mox && bRitOk) diff -= (int)udRIT.Value;
                         int rx2_osc = (int)(radio.GetDSPRX(0, 0).RXOsc - diff);
-                        if (rx2_osc > SubOscMin && rx2_osc < SubOscMax)
+                        if (rx2_osc > h1OscMinA && rx2_osc < h1OscMaxA)
                                                 {
                                                     radio.GetDSPRX(0, 1).RXOsc = rx2_osc;
                                                 }
@@ -45331,16 +45336,16 @@ private readonly int[] _h1BaseFftSize = new int[8];
                                                     {
                                                         BandLog("vfoa update: env not known - sub kept");
                                                     }
-                                                    else if (((VFOASubFreq - VFOAFreq) * 1e6 + Display.SubRX1FilterLow < -half_span) ||
-                                                             ((VFOASubFreq - VFOAFreq) * 1e6 + Display.SubRX1FilterHigh > half_span))
+                                                    else if (((VFOASubFreq - VFOAFreq) * 1e6 + h1FiltLowA < -half_span) ||
+                                                             ((VFOASubFreq - VFOAFreq) * 1e6 + h1FiltHighA > half_span))
                                                     {
-                                                        VFOASubFreq = chkEnableMultiRX.Checked
+                                                        VFOASubFreq = h1SubRunA
                                                             ? H2SubDefaultFrequency(VFOAFreq, false)
                                                             : VFOAFreq;
                                                     }
                                                     else
                                                     {
-                                                        double dbEdge = (rx2_osc > 0) ? (SubOscMax - 1) : (SubOscMin + 1);
+                                                        double dbEdge = (rx2_osc > 0) ? (h1OscMaxA - 1) : (h1OscMinA + 1);
                                                         VFOASubFreq = VFOAFreq + (radio.GetDSPRX(0, 0).RXOsc - dbEdge) * 0.0000010;
                                                     }
                                                 }
@@ -45648,8 +45653,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
                         chkMOX.Checked = false;
                 }
 
-                if (chkEnableMultiRX.Checked || chkVFOSplit.Checked)
+                if (chkEnableMultiRX.Checked || chkVFOSplit.Checked) // H1: SPLT holds this row too
                 {
+                    // H1 (user 2026-12-12): a running sub is clamped with its own filter; a SPLT
+                    // TX window with the receiver filter it is drawn with.
+                    double h1OscMin = chkEnableMultiRX.Checked ? SubOscMin : H1SplitTxOscMin;
+                    double h1OscMax = chkEnableMultiRX.Checked ? SubOscMax : H1SplitTxOscMax;
                     int diff = (int)((freq - vfoa) * 1e6);
                     double sub_osc = radio.GetDSPRX(0, 0).RXOsc - diff;
                     // H1 (diagnostic 2026-11-21): only a commit whose sub frequency is far from VFO A
@@ -45665,18 +45674,18 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     // frequency from it - which the later checks then snapped onto VFO A. The
                     // trace: restore 7.169957, this park made 7.136509, the span check made
                     // VFO A. The clamps stay live for every runtime edit.
-                    if (!initializing && sub_osc < SubOscMin)
+                    if (!initializing && sub_osc < h1OscMin)
                     {
-                        VFOASubFreq = vfoa + (radio.GetDSPRX(0, 0).RXOsc - SubOscMin - 1) * 0.0000010;
+                        VFOASubFreq = vfoa + (radio.GetDSPRX(0, 0).RXOsc - h1OscMin - 1) * 0.0000010;
                         return;
                     }
-                    else if (!initializing && sub_osc > SubOscMax)
+                    else if (!initializing && sub_osc > h1OscMax)
                     {
-                        VFOASubFreq = vfoa + (radio.GetDSPRX(0, 0).RXOsc - SubOscMax + 1) * 0.0000010;
+                        VFOASubFreq = vfoa + (radio.GetDSPRX(0, 0).RXOsc - h1OscMax + 1) * 0.0000010;
                         return;
                     }
 
-                    if (sub_osc > SubOscMin && sub_osc < SubOscMax)
+                    if (chkEnableMultiRX.Checked && sub_osc > SubOscMin && sub_osc < SubOscMax)
                     {
                         radio.GetDSPRX(0, 1).RXOsc = sub_osc;
                     }
@@ -45929,8 +45938,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     last_tx_xvtr_index = tx_xvtr_index;
                 }
 
-                if (chkEnableMultiRX2.Checked)
+                if (chkEnableMultiRX2.Checked || chkVFOSplit.Checked) // H1: SPLT holds this row too
                 {
+                    // H1 (user 2026-12-12): running sub -> sub filter; SPLT TX window -> the
+                    // receiver filter the window is drawn with.
+                    double h1OscMin2 = chkEnableMultiRX2.Checked ? SubOscMinRX2 : H1SplitTxOscMinRX2;
+                    double h1OscMax2 = chkEnableMultiRX2.Checked ? SubOscMaxRX2 : H1SplitTxOscMaxRX2;
                     int diff = (int)((freq - vfob) * 1e6);
                     double sub_osc = radio.GetDSPRX(1, 0).RXOsc - diff;
 
@@ -45938,18 +45951,18 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     // row's clamp. At start-up the VFOs and the RX2 DDS are still mid-restore, the
                     // computed sub_osc is garbage, and the park moved a restored SubVFOB frequency
                     // away from its saved value.
-                    if (!initializing && sub_osc < SubOscMinRX2)
+                    if (!initializing && sub_osc < h1OscMin2)
                     {
-                        VFOBSubFreq = vfob + (radio.GetDSPRX(1, 0).RXOsc - SubOscMinRX2 - 1) * 0.0000010;
+                        VFOBSubFreq = vfob + (radio.GetDSPRX(1, 0).RXOsc - h1OscMin2 - 1) * 0.0000010;
                         return;
                     }
-                    else if (!initializing && sub_osc > SubOscMaxRX2)
+                    else if (!initializing && sub_osc > h1OscMax2)
                     {
-                        VFOBSubFreq = vfob + (radio.GetDSPRX(1, 0).RXOsc - SubOscMaxRX2 + 1) * 0.0000010;
+                        VFOBSubFreq = vfob + (radio.GetDSPRX(1, 0).RXOsc - h1OscMax2 + 1) * 0.0000010;
                         return;
                     }
 
-                    if (sub_osc > SubOscMinRX2 && sub_osc < SubOscMaxRX2)
+                    if (chkEnableMultiRX2.Checked && sub_osc > SubOscMinRX2 && sub_osc < SubOscMaxRX2)
                     {
                         radio.GetDSPRX(1, 1).RXOsc = sub_osc;
                     }
@@ -45973,7 +45986,9 @@ private readonly int[] _h1BaseFftSize = new int[8];
 
         private void txtVFOBSub_KeyPress(object sender, System.Windows.Forms.KeyPressEventArgs e)
         {
-            if (!rx2_enabled || !chkEnableMultiRX2.Checked)
+            // H1 (user 2026-12-12): a SPLIT-held SubVFO B is a live transmit frequency, so the
+            // row takes typed frequencies then too - the SubVFOA row already allowed split.
+            if (!rx2_enabled || (!chkEnableMultiRX2.Checked && !chkVFOSplit.Checked))
             {
                 e.Handled = true;
                 return;
@@ -46233,6 +46248,63 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     VFOBSubFreq = (rx2_enabled && chkEnableMultiRX2.Checked)
                         ? H2SubDefaultFrequency(VFOBFreq, true)
                         : VFOBFreq;
+                }
+            }
+            // H1 (user 2026-12-12): the VFO B finaliser now gives SubVFOB the same treatment the
+            // VFO A finaliser has always given SubVFOA: aim the sub's oscillator when the sub
+            // frequency is inside the usable passband, bring a sub whose whole window has left
+            // the span along to VFO B, otherwise park it one hertz inside the passband edge. The
+            // SPLIT transmit on SubVFOB is held by exactly the same lines while SubRX2 is off.
+            if (chkEnableMultiRX2.Checked && rx2_enabled && !_mox)
+            {
+                int sub_diff = (int)((m_dVFOBSubFreq - VFOBFreq) * 1e6);
+
+                double sub_osc = radio.GetDSPRX(1, 0).RXOsc - sub_diff;
+
+                if (sub_osc > SubOscMinRX2 && sub_osc < SubOscMaxRX2)
+                {
+                    radio.GetDSPRX(1, 1).RXOsc = sub_osc;
+                }
+                else if (!initializing)
+                {
+                    // H2: same filter-aware default as the other fallback paths; split-only
+                    // SubVFOB keeps its old TX=RX default (Option A).
+                    VFOBSubFreq = (rx2_enabled && chkEnableMultiRX2.Checked)
+                        ? H2SubDefaultFrequency(VFOBFreq, true)
+                        : VFOBFreq;
+                }
+            }
+            else if (chkVFOSplit.Checked && !chkEnableMultiRX2.Checked && rx2_enabled && !_mox)
+            {
+                int sub_diff = (int)((m_dVFOBSubFreq - VFOBFreq) * 1e6);
+                double sub_osc = radio.GetDSPRX(1, 0).RXOsc - sub_diff;
+
+                // the same rules the VFO A finaliser applies to SubVFOA; a SPLT TX window is
+                // judged with the receiver filter it is drawn with
+                bool h1SubRunB = chkEnableMultiRX2.Checked;
+                double h1FiltLowB = h1SubRunB ? Display.SubRX2FilterLow : Display.RX2FilterLow;
+                double h1FiltHighB = h1SubRunB ? Display.SubRX2FilterHigh : Display.RX2FilterHigh;
+                double h1OscMinB = h1SubRunB ? SubOscMinRX2 : H1SplitTxOscMinRX2;
+                double h1OscMaxB = h1SubRunB ? SubOscMaxRX2 : H1SplitTxOscMaxRX2;
+                bool sub_env_known = Display.RX2DisplayHigh > Display.RX2DisplayLow;
+                double half_span = Math.Abs(Display.RX2DisplayHigh - Display.RX2DisplayLow) / 2.0;
+                if (sub_osc > h1OscMinB && sub_osc < h1OscMaxB)
+                {
+                    // inside the usable passband: nothing to do, the window is held by the row
+                }
+                else if (!sub_env_known)
+                {
+                    // span not known yet - leave it for the settled passes
+                }
+                else if (((m_dVFOBSubFreq - VFOBFreq) * 1e6 + h1FiltLowB < -half_span) ||
+                         ((m_dVFOBSubFreq - VFOBFreq) * 1e6 + h1FiltHighB > half_span))
+                {
+                    VFOBSubFreq = VFOBFreq;   // the whole window left the span - bring it along
+                }
+                else
+                {
+                    double dbEdge = (sub_osc > 0) ? (h1OscMaxB - 1) : (h1OscMinB + 1);
+                    VFOBSubFreq = VFOBFreq + (radio.GetDSPRX(1, 0).RXOsc - dbEdge) * 0.0000010;
                 }
             }
 
@@ -47256,6 +47328,13 @@ private readonly int[] _h1BaseFftSize = new int[8];
         private double SubOscMax { get { return SubPassbandHalf + Display.SubRX1FilterLow; } }
         private double SubOscMinRX2 { get { return Display.SubRX2FilterHigh - SubPassbandHalfRX2; } }
         private double SubOscMaxRX2 { get { return SubPassbandHalfRX2 + Display.SubRX2FilterLow; } }
+        // H1 (user 2026-12-12): the same oscillator bounds for the SPLIT TX window while the sub
+        // receiver is off. The window is drawn with the owning receiver's current-mode filter,
+        // so those are the edges that decide where its passband stops on the usable line.
+        private double H1SplitTxOscMin { get { return Display.RX1FilterHigh - SubPassbandHalf; } }
+        private double H1SplitTxOscMax { get { return SubPassbandHalf + Display.RX1FilterLow; } }
+        private double H1SplitTxOscMinRX2 { get { return Display.RX2FilterHigh - SubPassbandHalfRX2; } }
+        private double H1SplitTxOscMaxRX2 { get { return SubPassbandHalfRX2 + Display.RX2FilterLow; } }
         private bool SubPositionUsable(double subFreq, double vfoFreq, bool rx2Sub)
         {
             double off = (subFreq - vfoFreq) * 1e6;
@@ -65618,6 +65697,14 @@ private void incrementMutliMeterDisplayModeRX2()
         private void pnlDisplay_MouseDown(object sender, MouseEventArgs e)
         {
             if (Display.PausedDisplay) return;
+            // H1 (user 2026-12-12): a sub-window drag released outside the panadapter never
+            // saw its mouse-up, so its flag stayed set and the next press started in the
+            // middle of a stale drag. The new press always starts a fresh gesture.
+            if (e.Button == MouseButtons.Left && (rx1_sub_drag || rx2_sub_drag))
+            {
+                rx1_sub_drag = false;
+                rx2_sub_drag = false;
+            }
             H1SetZoomRowFromPoint(e.X, e.Y);
             // H1 (user 2026-11-21): the centre caption is the frequency-tuning surface; a press
             // there starts neither the scale gesture nor a drag (double-click opens the entry).
@@ -66060,6 +66147,7 @@ private void incrementMutliMeterDisplayModeRX2()
                                 sub_drag_last_x = e.X;
                                 sub_drag_start_freq = VFOASubFreq;
                                 rx1_sub_drag = true;
+                                if (pnlDisplay != null) pnlDisplay.Capture = true;
                                 return;
                             }
                         }
@@ -66104,6 +66192,7 @@ private void incrementMutliMeterDisplayModeRX2()
                                 sub_drag_last_x = e.X;
                                 rx2_sub_drag_start_freq = VFOBSubFreq;
                                 rx2_sub_drag = true;
+                                if (pnlDisplay != null) pnlDisplay.Capture = true;
                                 return;
                             }
                         }
@@ -66130,6 +66219,7 @@ private void incrementMutliMeterDisplayModeRX2()
                         sub_drag_last_x = e.X;
                         sub_drag_start_freq = VFOASubFreq;
                         rx1_sub_drag = true;
+                        if (pnlDisplay != null) pnlDisplay.Capture = true;
                         return;
                     }
 
@@ -66147,6 +66237,7 @@ private void incrementMutliMeterDisplayModeRX2()
                         sub_drag_last_x = e.X;
                         rx2_sub_drag_start_freq = VFOBSubFreq;
                         rx2_sub_drag = true;
+                        if (pnlDisplay != null) pnlDisplay.Capture = true;
                         return;
                     }
 
@@ -68156,6 +68247,10 @@ private void incrementMutliMeterDisplayModeRX2()
 
         private void pnlDisplay_MouseUp(object sender, MouseEventArgs e)
         {
+            // H1 (user 2026-12-12): the sub-window drags captured the mouse so the gesture
+            // survives leaving the panadapter; release it with the button.
+            if (e.Button == MouseButtons.Left && pnlDisplay != null && pnlDisplay.Capture)
+                pnlDisplay.Capture = false;
             _h1ZoomRow = -1;
             if (Display.PausedDisplay) return;
             if (_h1ColorClickCell >= 0)
