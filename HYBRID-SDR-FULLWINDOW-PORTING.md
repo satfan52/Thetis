@@ -395,7 +395,21 @@ Suggested order:
   28.414459; wheel moved it again; dragged to the right edge it clamped at 923..939
   inside the cell and stayed spectrum-only; the caption stayed `TRANSMIT SubVFO3 · 10M`
   and releasing restored the saved tick; no crash dumps.
-- **Next:** A6 (TX DSP mode/filter follow for the spare source), C2/C3 (cross-band
-  detection and red `RX≠` markers for the full-window cells), D4 (keyed TX passband in
-  the cells), the DEC5 caption-row marker (after the red-confusion check) and the F4
-  affordance.
+- **Phase 4 (A6) - done, tested (deployed `6667197b689dbbbc`):**
+  the spare voice-TX source now drives the transmitted **mode and passband**. The owner
+  is the running sub when it holds the tag, otherwise the cell's slice (SPLT-with-SubOFF
+  included); the signed receive filter is converted to the positive-offset passband
+  `SetTXFilters` expects. The console applies it when the tag is picked/moved, when the
+  sub goes on/off under it (DEC2), from the 150 ms full-window cell publish, from the
+  one-second normal-view clock tick, and forced when the PTT keys. Unkey restores the
+  station TX filters; dropping the spare restores the normal tick source.
+  Verified through the CIV split trace (no on-air keying): cell at 10M, TX on its sub
+  VFO -> `TXMODE LSB spare main filters 100/3000`; cell switched to CWU -> followed;
+  cell filter 300/800 -> `TXMODE CWU spare main filters 300/800`; LSB filter -800/-300
+  converted to the same 300/800; running sub with CWU/300-800 -> `TXMODE CWU spare sub
+  filters 300/800`; release -> `TXMODE DIGU (sub-VFO TX released)`. No crash dumps.
+  The forced apply on the keyed path is code-reviewed only - it cannot be exercised
+  without keying the rig (operator's on-air step).
+- **Next:** C2/C3 (cross-band detection and red `RX≠` markers for the full-window
+  cells), D4 (keyed TX passband in the cells), the DEC5 caption-row marker (after the
+  red-confusion check) and the F4 affordance.

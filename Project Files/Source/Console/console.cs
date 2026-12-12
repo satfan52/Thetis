@@ -8701,6 +8701,10 @@ namespace Thetis
         private bool _h1PanelGuard = false;
         private bool _h1VoiceTxKeyed = false;
         private DSPMode _h1VoiceTxSavedMode = DSPMode.USB;
+        private bool _h1ApplyingSpareTxMode = false;
+        private DSPMode _h1SpareTxModeLast = DSPMode.FIRST;
+        private int _h1SpareTxLowLast = int.MinValue;
+        private int _h1SpareTxHighLast = int.MinValue;
         // H1 (M2): one SUB toggle per cell - all eight receivers, so RX1/RX2 stay coherent
         private readonly Dictionary<int, CheckBoxTS> h1cellSub = new Dictionary<int, CheckBoxTS>();
         private readonly List<Control> _h1CellSubControls = new List<Control>();
@@ -10711,6 +10715,9 @@ for (int zr = 0; zr < 8; zr++)
         {
             try
             {
+                // H2 A6: when a spare cell holds the transmit tag, its mode/filter changes must
+                // reach the transmitter - the cell publish runs every 150 ms and dedupes.
+                if (_h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("cell publish");
                 // H2 (user 2026-11-22): the cells' 1x spans move with sample rate / FFT size /
                 // decimation. Re-check them on the existing 150 ms meter tick and re-apply the
                 // cell zooms only when a span actually changed.
@@ -11453,6 +11460,8 @@ for (int zr = 0; zr < 8; zr++)
             _h1VoiceTxSubOff = false;
             _h1VoiceTxSavedTicks = 0;
             H1PublishCellMeters();
+            H1ResetSpareTxModeTracking();
+            H1ApplyTxSourceMode("spare TX dropped");
             H1SpacePttTrace("voice TX: RX1/RX2 tick selected - spare TX VFO dropped");
             // H1 (user 2026-11-22): refresh AFTER the spare source is dropped, otherwise the
             // APF group (and the transmit block) would keep following the spare.
@@ -11491,6 +11500,13 @@ for (int zr = 0; zr < 8; zr++)
                 ? "voice TX slice cleared (PTT uses the normal console TX) ticks=" + H1TxTicksMask()
                 : "voice TX: RX" + (row + 1) + (sub ? " SUB" : "") + " is the TX VFO, RX1/RX2 ticks now=" + H1TxTicksMask());
             H1RefreshTxPanel(); // H1 (user 2026-11-22): follow a spare-held TX source
+            // H2 A6: the transmitted mode/passband follow the picked window
+            if (_h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("voice TX picked");
+            else
+            {
+                H1ResetSpareTxModeTracking();
+                H1ApplyTxSourceMode("spare TX source released");
+            }
         }
 
         // H1 (option A): console MOX on -> steer the IC-7100 to the selected DDC and
@@ -11527,17 +11543,14 @@ for (int zr = 0; zr < 8; zr++)
                             m = h1sub.Enabled ? h1sub.Mode : sl.Mode;
                         }
                     }
-                    // the transmitted sideband must match the selected slice's mode
+                    // H2 A6: the transmitted sideband and passband follow the selected window
                     try
                     {
                         var dspTx = radio.GetDSPTX(0);
-                        if (dspTx != null)
-                        {
-                            _h1VoiceTxSavedMode = dspTx.CurrentDSPMode;
-                            dspTx.CurrentDSPMode = m;
-                        }
+                        if (dspTx != null) _h1VoiceTxSavedMode = dspTx.CurrentDSPMode;
                     }
                     catch { }
+                    H1ApplySpareTxSourceMode("voice TX key", true);
                     CIVControllerInstance.SteerAndKeyForDigitalTx(f, m);
                     _h1VoiceTxKeyed = true;
                     H1SpacePttTrace("voice TX: RX" + (_h1VoiceTxRx + 1) + " keyed via CI-V at "
@@ -11551,9 +11564,12 @@ for (int zr = 0; zr < 8; zr++)
                     {
                         var dspTx = radio.GetDSPTX(0);
                         if (dspTx != null) dspTx.CurrentDSPMode = _h1VoiceTxSavedMode;
+                        // H2 A6: put the station transmit passband back as well
+                        SetTXFilters(_h1VoiceTxSavedMode, tx_filter_low, tx_filter_high);
                     }
                     catch { }
-                    H1SpacePttTrace("voice TX: unkeyed, radio and TX mode restored");
+                    H1ResetSpareTxModeTracking();
+                    H1SpacePttTrace("voice TX: unkeyed, radio and TX mode/filter restored");
                 }
             }
             catch (Exception ex)
@@ -11731,6 +11747,13 @@ for (int zr = 0; zr < 8; zr++)
             }
             H1PublishCellMeters();
             H1RefreshTxPanel();
+            // H2 A6: the transmitted mode/passband follow the selected window
+            if (_h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("sub-VFO TX state");
+            else
+            {
+                H1ResetSpareTxModeTracking();
+                H1ApplyTxSourceMode("sub-VFO TX released");
+            }
         }
 
         // H1 (M2): a SUB toggle acts on that receiver's sub - the console's multi-RX ticks
@@ -11833,6 +11856,8 @@ for (int zr = 0; zr < 8; zr++)
                 }
                 H1PublishCellMeters();
                 H1RefreshTxPanel();
+                // H2 A6: the owning window changed (running sub <-> cell slice)
+                H1ApplySpareTxSourceMode("sub " + (HeadlessSubRX.IsEnabled(row) ? "on" : "off"));
             }
             // H1 (audio fix 2026-11-21, third): the native VAC route outlives the listen mask.
             // Switching a spare SUB off clears its listen bit but left the route as it was, so
@@ -27287,6 +27312,112 @@ for (int zr = 0; zr < 8; zr++)
             finally { _h1ApplyingTxMode = false; }
         }
 
+        // H2 A6: SetTXFilters wants a positive-offset passband (UpdateTXLowHighFilterForMode
+        // reflects it for the lower sideband), while the receiver filter is signed. Convert
+        // the owning window's filter before handing it to the transmitter.
+        private static void H1TxFilterFromReceive(DSPMode mode, int rxLow, int rxHigh, out int txLow, out int txHigh)
+        {
+            // H2 A6: a mode change and a filter change can arrive as two separate commands; an
+            // upper-sideband mode left with a lower-sideband-shaped filter (or vice versa) must
+            // not produce a passband on the wrong side of the carrier.
+            bool h1lower = mode == DSPMode.LSB || mode == DSPMode.CWL || mode == DSPMode.DIGL;
+            bool h1upper = mode == DSPMode.USB || mode == DSPMode.CWU || mode == DSPMode.DIGU;
+            if ((h1lower && rxLow >= 0 && rxHigh > 0) || (h1upper && rxHigh <= 0 && rxLow < 0))
+            {
+                int h1mirror = rxLow;
+                rxLow = -rxHigh;
+                rxHigh = -h1mirror;
+            }
+            switch (mode)
+            {
+                case DSPMode.LSB:
+                case DSPMode.CWL:
+                case DSPMode.DIGL:
+                    txLow = -rxHigh;
+                    txHigh = -rxLow;
+                    break;
+                case DSPMode.USB:
+                case DSPMode.CWU:
+                case DSPMode.DIGU:
+                    txLow = rxLow;
+                    txHigh = rxHigh;
+                    break;
+                case DSPMode.DSB:
+                case DSPMode.AM:
+                case DSPMode.SAM:
+                    txLow = Math.Min(Math.Abs(rxLow), Math.Abs(rxHigh));
+                    txHigh = Math.Max(Math.Abs(rxLow), Math.Abs(rxHigh));
+                    break;
+                case DSPMode.FM:
+                    txLow = 0;
+                    txHigh = 0;
+                    break;
+                default:
+                    txLow = Math.Abs(rxLow);
+                    txHigh = Math.Abs(rxHigh);
+                    break;
+            }
+            if (txHigh < txLow) txHigh = txLow;
+            if (txHigh < 100) txHigh = 100;
+        }
+
+        // H2 A6: the spare voice-TX source drives the transmitted mode and passband the way
+        // H1ApplyTxSourceMode does for the console ticks. The owning window is the running sub
+        // when it is selected, otherwise the cell's slice (SPLT-with-SubOFF included).
+        private void H1ResetSpareTxModeTracking()
+        {
+            _h1SpareTxModeLast = DSPMode.FIRST;
+            _h1SpareTxLowLast = int.MinValue;
+            _h1SpareTxHighLast = int.MinValue;
+        }
+
+        private void H1ApplySpareTxSourceMode(string why, bool force = false)
+        {
+            if (initializing || _h1ApplyingSpareTxMode) return;
+            if (_h1VoiceTxRx < 2 || _h1VoiceTxRx > 7) return;
+            try
+            {
+                HeadlessSlice sl = HeadlessSliceManager.Instance.GetSlice(_h1VoiceTxRx);
+                if (sl == null) return;
+                HeadlessSubRX.State hs = HeadlessSubRX.Get(_h1VoiceTxRx);
+                bool useSub = _h1VoiceTxSub && hs.Enabled;
+                DSPMode m = useSub ? hs.Mode : sl.Mode;
+                int rxLow = useSub ? hs.FilterLow : sl.FilterLow;
+                int rxHigh = useSub ? hs.FilterHigh : sl.FilterHigh;
+                if (m == DSPMode.FIRST || m == DSPMode.LAST || m == DSPMode.SPEC || m == DSPMode.DRM) return;
+
+                int txLow, txHigh;
+                H1TxFilterFromReceive(m, rxLow, rxHigh, out txLow, out txHigh);
+                if (!force && m == _h1SpareTxModeLast && txLow == _h1SpareTxLowLast && txHigh == _h1SpareTxHighLast)
+                    return;
+                _h1SpareTxModeLast = m;
+                _h1SpareTxLowLast = txLow;
+                _h1SpareTxHighLast = txHigh;
+
+                _h1ApplyingSpareTxMode = true;
+                try
+                {
+                    Audio.TXDSPMode = m;
+                    var dspTx = radio.GetDSPTX(0);
+                    if (dspTx != null)
+                    {
+                        dspTx.CurrentDSPMode = m;
+                        dspTx.TXOsc = 0.0;
+                    }
+                    SetTXFilters(m, txLow, txHigh);
+                    CIVController.SplitTrace("TXMODE " + m + " spare "
+                        + (useSub ? "sub" : "main") + " filters " + txLow + "/" + txHigh + " (" + why + ")");
+                    if (CIVControllerInstance != null && CIVControllerInstance.IsOpen)
+                        CIVControllerInstance.NotifyTxModeChanged();
+                }
+                finally { _h1ApplyingSpareTxMode = false; }
+            }
+            catch (Exception ex)
+            {
+                CIVController.SplitTrace("TXMODE spare exception " + ex.GetType().Name + ": " + ex.Message);
+            }
+        }
+
         // H1 (user 2026-11-22): the mode-dependent TRANSMIT block follows the transmitter, not
         // RX1. H1TxSourceMode covers the four RX1/RX2 ticks; a spare-held TX source is added
         // here so the transmit section shows the CW/phone/digital/FM controls of the slice
@@ -27379,6 +27510,8 @@ for (int zr = 0; zr < 8; zr++)
         private void H1RefreshTxPanel()
         {
             H1TxCaptionSet();   // H1: the caption names the TX source even while the block is hidden
+            // H2 A6: a spare-held source drives the transmit mode/passband even in the full window
+            if (_h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("TX panel");
             if (initializing || _h1FullScreenPanafall) return;
             try
             {
@@ -39032,6 +39165,9 @@ private readonly int[] _h1BaseFftSize = new int[8];
             {
                 try { H1RxWindowSync(); } catch { }   // recompute the audio/tx masks, then the cue
             }
+            // H2 A6: a spare-held transmit source follows its window's mode/filter in the
+            // normal view too (the 150 ms cell publish only runs while the full window is up).
+            if (!initializing && _h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("clock");
             DateTime now = DateTime.Now;
 
             DateTime UTCnow = DateTime.UtcNow;
