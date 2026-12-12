@@ -499,6 +499,45 @@ Verified on the clean build with CTUN ON on both receivers, SubRX1/SubRX2 off:
 - RX2 SPLT: the SubVFO B row reads `7.147 550` with the SubVFB TX tick red - the
   RX1/SubVFOA behaviour the operator asked for.
 
+### Follow-up 2 (same day): moving the TX tag VFO B -> SubVFOB, and last-used sub frequency
+
+The operator reported that the TX tag could be moved from VFO A to SubVFOA by
+clicking the SubVFOA tick (SPLT lights, TX runs on the sub VFO, whose frequency
+is the last one used), but the same was impossible on RX2: the SubVFB tick was
+greyed out with SubRX2 off and SPLT off, so the tag could not be moved to
+SubVFOB. Checking that round also found a structural bug from the earlier fix:
+the display-frequency push had been inserted between `if (rx2_enabled) {...}`
+and its `else`, re-attaching that RX2-off `else` to the push. As a result every
+SPLT release forced the VFO A tick (an RX2 split was lost on release, even
+though the direct tick release path was correct).
+
+Fixes:
+
+- the SubVFB tick is selectable with RX2 on (it is only unusable with RX2 off,
+  like VFOB's own tick), and a click on it arms the split TX exactly like
+  SubVFOA's: TX tag to SubVFOB, SPLT on, SubVFO B row live.
+- a user click may arm it with SubRX2 and SPLT off (the click itself turns SPLT
+  on); only a programmatic arm with neither behind it still rejects the idle
+  placeholder.
+- a first-ever SubVFOB split defaults its frequency next to VFO B (filter-aware,
+  same repair as the SubRX2 enable) instead of transmitting on the placeholder.
+- the RX2-off `else` in the SPLT handler is back on `if (rx2_enabled)`; the
+  display-frequency push moved after the whole block. SPLT release now really
+  returns to the main VFO of the side it came from.
+
+Verified on the deployed build (RX1 and RX2, SubRX1/SubRX2 off, SPLT off):
+
+- RX1: SubVFOA last used 7.070537; clicking its tick lit SPLT and put the TX on
+  7.070537; a drag to 7.083978, then SPLT off and the tick clicked again came
+  back on **7.083978** - the last used frequency, not VFO A and not the older
+  stored value.
+- RX2: SubVFOB tick now enabled; clicking it from VFO B (SPLT off) moved the TX
+  tag to SubVFOB, lit SPLT and used the last SubVFOB frequency 7.147550; a drag
+  moved it to 7.134109; clicking the VFO B tick returned the TX to VFO B with
+  SPLT off.
+- SPLT button regression: pressed from VFO B it arms SubVFOB; released it now
+  returns to **VFO B** (before the structural fix it landed on VFO A).
+
 ## Limits
 
 - The 1–64 scale is the H2 full-window scale: 64× is the deepest span the H1 cell floor allows

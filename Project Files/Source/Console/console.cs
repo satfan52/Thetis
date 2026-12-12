@@ -50182,15 +50182,6 @@ private readonly int[] _h1BaseFftSize = new int[8];
             SetQuickSplit();
             //
 
-            // H1 (user 2026-12-12): the display draws the SPLIT TX window from its own copy of
-            // the sub frequency; push the armed split frequency here so the window is drawn where
-            // the console's drag hit test expects it even while that sub receiver is off.
-            if (chkVFOSplit.Checked)
-            {
-                if (chkSubVFOATX.Checked) Display.VFOASub = (long)(VFOASubFreq * 1e6);
-                if (chkSubVFOBTX.Checked) Display.VFOBSub = (long)(VFOBSubFreq * 1e6);
-            }
-
             if (rx2_enabled)
             {
                 UpdateVFOASub();
@@ -50201,6 +50192,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 if (!chkVFOSplit.Checked)
                     txtVFOAFreq_LostFocus(this, EventArgs.Empty);
             }
+
             else
             {
                 if (chkVFOSplit.Checked)
@@ -50241,6 +50233,16 @@ private readonly int[] _h1BaseFftSize = new int[8];
                         UpdateVFOASub(); // H1: clear the red from the SubVFOA row
                     }
                 }
+            }
+
+            // H1 (user 2026-12-12): the display draws the SPLIT TX window from its own copy of
+            // the sub frequency; push the armed split frequency now - after the rows above have
+            // restored the last-used sub frequency - so the window is drawn where the drag hit
+            // test expects it even while that sub receiver is off.
+            if (chkVFOSplit.Checked)
+            {
+                if (chkSubVFOATX.Checked) Display.VFOASub = (long)(VFOASubFreq * 1e6);
+                if (chkSubVFOBTX.Checked) Display.VFOBSub = (long)(VFOBSubFreq * 1e6);
             }
 
             AndromedaIndicatorCheck(EIndicatorActions.eINSplit, false, chkVFOSplit.Checked);
@@ -55286,9 +55288,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
         // the idle placeholder (-999.999) must never reach the transmit chain.
         private void updateSubVFOBTxTick()
         {
-            // H1 (user 2026-12-12): SubVFO B also carries a SPLIT transmit when SubRX2 is
-            // off, the same way SubVFO A does for RX1 - an armed SPLIT keeps the tick usable.
-            bool h1SubBTickUsable = VFOBSubInUse || chkVFOSplit.Checked;
+            // H1 (user 2026-12-12): the SubVFB tick is selectable exactly like SubVFOA's -
+            // moving the TX tag straight from VFO B to SubVFOB arms SPLT and transmits on the
+            // SubVFOB split frequency even while SubRX2 itself is off. Only RX2 being off
+            // makes the tick unusable (there is no B-side transmit at all then).
+            bool h1SubBTickUsable = rx2_enabled;
             chkSubVFOBTX.Enabled = h1SubBTickUsable;
             if (!h1SubBTickUsable && chkSubVFOBTX.Checked)
             {
@@ -55341,7 +55345,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
             if (chkSubVFOBTX.Focused && !chkSubVFOBTX.Checked) chkSubVFOBTX.Checked = true;
             if (_bUpdatingTxTicks) return;
 
-            if (chkSubVFOBTX.Checked && !VFOBSubInUse && !chkVFOSplit.Checked)
+            // H1 (user 2026-12-12): a click on the tick is the user moving the TX tag from
+            // VFO B to SubVFOB - that turns SPLT on (updateSplitFromTicks below) and makes the
+            // sub VFO the transmit frequency, so it is armable while SubRX2 and SPLT are off.
+            // Only a programmatic arm with neither behind it falls through to the idle value.
+            if (chkSubVFOBTX.Checked && !VFOBSubInUse && !chkVFOSplit.Checked && !chkSubVFOBTX.Focused)
             {
                 chkSubVFOBTX.Checked = false; // SubVFOB cannot carry transmit while it is not running
                 return;
@@ -55352,6 +55360,16 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 if (chkVFOATX.Checked) chkVFOATX.Checked = false;
                 if (chkVFOBTX.Checked) chkVFOBTX.Checked = false;
                 if (chkSubVFOATX.Checked) chkSubVFOATX.Checked = false;
+
+                // H1 (user 2026-12-12): the first split transmit through SubVFOB must not use
+                // the idle placeholder - give it the filter-aware default next to VFO B, the
+                // same repair the SubRX2 enable applies to a never-tuned sub.
+                if (!initializing && !chkEnableMultiRX2.Checked &&
+                    (m_dVFOBSubFreq <= 0.0 || H2SubAtMainFrequency(m_dVFOBSubFreq, VFOBFreq)))
+                {
+                    m_dVFOBSubFreq = H2SubDefaultFrequency(VFOBFreq, true);
+                    saved_vfob_sub_freq = m_dVFOBSubFreq;
+                }
 
                 // H1: the sub transmitter drives the transmit oscillator, its band, and the
                 // RX2 side transmit mode, exactly like the VFO B tick does for VFO B. Never
