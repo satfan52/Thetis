@@ -10401,7 +10401,12 @@ for (int zr = 0; zr < 8; zr++)
         // the pointer, 1 = DDC centre pan, 2/3 = main passband low/high edge,
         // 4 = VFO B follows the pointer, 5/6 = sub passband low/high edge.
         private int _h1SpareDragCell = -1;
+        private string _h1SplitDbgLast = "";
         private int _h1SpareDragKind = -1;
+        // H2: the ticks armed before the RX1/RX2 cell split gesture; a second Shift+click
+        // on the SUB pill restores them (the spare cells keep their own memory).
+        private int _h1CellSplitSavedTicks = 0;
+        private bool _h1CellSplitSavedSplit = false;
         private int _h1SpareDragStartX;
         private bool _h1SpareDragMoved;
         private double _h1SpareDragStartCentre;
@@ -10469,6 +10474,36 @@ for (int zr = 0; zr < 8; zr++)
             if (cellX > cellW) cellX = cellW;
             x = cellX;
             return centre + (low + (double)x / cellW * span) * 1e-6;
+        }
+
+        // H2: the RX1/RX2 split crosshair is defined by the console's native sub VFO; the
+        // carrier is clamped so its passband (the owning receiver's signed filter) stays
+        // inside the cell's drawn span - the same rule the spare cells use.
+        private double H1NativeSubTxClamp(int cell, double mhz)
+        {
+            int low, high;
+            H1SpareCellVisibleSpan(cell, out low, out high);
+            int fl = cell == 0 ? RX1FilterLow : RX2FilterLow;
+            int fh = cell == 0 ? RX1FilterHigh : RX2FilterHigh;
+            double centre = H1SpareCellFreqAt(cell, H1CellWidthPx() / 2);
+            int off = (int)Math.Round((mhz - centre) * 1e6);
+            int a = low - fl, b = high - fh;
+            if (b < a) { int t = a; a = b; b = t; }
+            if (off < a) off = a;
+            else if (off > b) off = b;
+            return Math.Round(centre + off * 1e-6, 6);
+        }
+
+        private void H1NativeSubTxDragStart(int cell, int x)
+        {
+            _h1SpareDragCell = cell;
+            _h1SpareDragKind = cell == 0 ? 7 : 8;
+            if (pnlDisplay != null) pnlDisplay.Capture = true;
+            _h1SpareDragStartX = x;
+            _h1SpareDragMoved = false;
+            _h1SpareDragStartFreq = cell == 0 ? VFOASubFreq : VFOBSubFreq;
+            H1SpacePttTrace("h1cell: press native split r" + cell + " x=" + x
+                + " freq=" + _h1SpareDragStartFreq.ToString("f6"));
         }
 
         private void H1SpareCellMouseDown(MouseEventArgs e, int cell)
@@ -10611,6 +10646,15 @@ for (int zr = 0; zr < 8; zr++)
                                 - HeadlessSliceManager.Instance.GetDisplayCenterMHz(cell) * 1e6);
                             break;
                         }
+                    case 7:
+                    case 8:
+                        {
+                            double f = _h1SpareDragStartFreq + dx * (double)span / cellW * 1e-6;
+                            f = H1NativeSubTxClamp(cell, f);
+                            if (cell == 0) VFOASubFreq = f;
+                            else VFOBSubFreq = f;
+                            break;
+                        }
                     case 5:
                     case 6:
                         {
@@ -10650,6 +10694,13 @@ for (int zr = 0; zr < 8; zr++)
                     HeadlessSliceManager.Instance.SetVFOA(rx, f);
                     if (TxArbiter.Instance.ActiveDigitalRx == rx)
                         TxArbiter.Instance.UpdateDigitalTxFrequency(rx, f);
+                }
+                else if (!moved && (kind == 7 || kind == 8))
+                {
+                    double f = H1NativeSubTxClamp(cell, H1SpareCellFreqAt(cell, e.X));
+                    if (cell == 0) VFOASubFreq = f;
+                    else VFOBSubFreq = f;
+                    H1SpacePttTrace("h1cell: click native split r" + cell + " -> " + f.ToString("f6"));
                 }
                 else if (!moved && kind == 4)
                 {
@@ -10796,7 +10847,8 @@ for (int zr = 0; zr < 8; zr++)
                 // H2 DEC5: the caption marker must sit on the VFO the PTT really keys - with RX1
                 // off the saved A-side tick keys RX2, so the RX1 cell must not claim the tag.
                 int h1effCellTx = H1EffectiveTxMask();
-                for (int r = 0; r < 8; r++)
+                
+for (int r = 0; r < 8; r++)
                 {
                     H1ProbeSubWindow(r);
                     if (r == 0)
@@ -10805,8 +10857,17 @@ for (int zr = 0; zr < 8; zr++)
                         Display.H1CellMeterSub[0] = s1;
                         Display.H1CellTx[0] = (h1effCellTx & 3) != 0;
                         Display.H1CellAudio[0] = false;
-                        Display.H1RowTxMask[0] = 0;
+                        Display.H1RowTxMask[0] = (chkSubVFOATX != null && chkSubVFOATX.Checked) ? 2
+                            : ((chkVFOATX != null && chkVFOATX.Checked) ? 1 : 0);
                         Display.H1RowSubEnabled[0] = Display.SubRX1Enabled;
+                        // H2 parity (A5): a split SPLIT-on-sub transmit stays inside the cell.
+                        if (chkSubVFOATX != null && chkSubVFOATX.Checked
+                            && !(chkEnableMultiRX != null && chkEnableMultiRX.Checked)
+                            && VFOASubFreq > 1.0)
+                        {
+                            double h1nf = H1NativeSubTxClamp(0, VFOASubFreq);
+                            if (Math.Abs(h1nf - VFOASubFreq) > 1e-9) VFOASubFreq = h1nf;
+                        }
                         continue;
                     }
                     if (r == 1)
@@ -10815,8 +10876,17 @@ for (int zr = 0; zr < 8; zr++)
                         Display.H1CellMeterSub[1] = s2;
                         Display.H1CellTx[1] = (h1effCellTx & 12) != 0;
                         Display.H1CellAudio[1] = false;
-                        Display.H1RowTxMask[1] = 0;
+                        Display.H1RowTxMask[1] = !rx2_enabled ? 0
+                            : ((chkSubVFOBTX != null && chkSubVFOBTX.Checked) ? 2
+                                : ((chkVFOBTX != null && chkVFOBTX.Checked) ? 1 : 0));
                         Display.H1RowSubEnabled[1] = Display.SubRX2Enabled;
+                        if (chkSubVFOBTX != null && chkSubVFOBTX.Checked
+                            && !(chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked)
+                            && VFOBSubFreq > 1.0)
+                        {
+                            double h1nf = H1NativeSubTxClamp(1, VFOBSubFreq);
+                            if (Math.Abs(h1nf - VFOBSubFreq) > 1e-9) VFOBSubFreq = h1nf;
+                        }
                         continue;
                     }
                     HeadlessSlice slice = HeadlessSliceManager.Instance.GetSlice(r);
@@ -11498,6 +11568,7 @@ for (int zr = 0; zr < 8; zr++)
             _h1VoiceTxSub = false;
             _h1VoiceTxSubOff = false;
             _h1VoiceTxSavedTicks = 0;
+            _h1CellSplitSavedTicks = 0;
             H1PublishCellMeters();
             H1ResetSpareTxModeTracking();
             H1ApplyTxSourceMode("spare TX dropped");
@@ -11795,6 +11866,81 @@ for (int zr = 0; zr < 8; zr++)
             }
         }
 
+        // H2: the RX1/RX2 cells use the console's native SubVFOA/SubVFOB transmit ticks for
+        // the SPLT-with-SubOFF state. Shift+click on the cell's SUB pill arms that side's sub
+        // tick and remembers the ticks that were armed before; a second shift+click restores
+        // them. The display already draws the split TX crosshair for these ticks.
+        private void H1ToggleCellSubVfoTx(int row)
+        {
+            if (row != 0 && row != 1) return;
+            int subBit = row == 0 ? 2 : 8;
+            int mainBit = row == 0 ? 1 : 4;
+            int ticks = H1TxTicksMask() & 0x0F;
+            bool spare = _h1VoiceTxRx >= 2;
+            int prev = spare ? (_h1VoiceTxSavedTicks != 0 ? _h1VoiceTxSavedTicks : mainBit) : ticks;
+            if (prev == 0) prev = mainBit;
+            if (!spare && ticks == subBit)
+            {
+                int restore = _h1CellSplitSavedTicks != 0 ? _h1CellSplitSavedTicks : mainBit;
+                _h1CellSplitSavedTicks = 0;
+                H1SetTxTicks(restore);
+                if (chkVFOSplit != null && chkVFOSplit.Checked != _h1CellSplitSavedSplit)
+                    chkVFOSplit.Checked = _h1CellSplitSavedSplit;
+                _h1CellSplitSavedSplit = false;
+                H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " released (native sub tick)");
+            }
+            else
+            {
+                if (spare)
+                {
+                    _h1VoiceTxRx = -1;
+                    _h1VoiceTxSub = false;
+                    _h1VoiceTxSubOff = false;
+                    H1ResetSpareTxModeTracking();
+                }
+                _h1CellSplitSavedTicks = prev;
+                _h1CellSplitSavedSplit = chkVFOSplit != null && chkVFOSplit.Checked;
+                // Order matters: clearing the ticks re-derives SPLT as off, so clear first and
+                // then set SPLT with the tick-handler re-entry suppressed; only then can the
+                // SubVFOB tick be armed programmatically.
+                H1SetTxTicks(0);
+                if (chkVFOSplit != null && !chkVFOSplit.Checked)
+                {
+                    bool h1wasUpdatingTicks = _bUpdatingTxTicks;
+                    _bUpdatingTxTicks = true;
+                    chkVFOSplit.Checked = true;
+                    _bUpdatingTxTicks = h1wasUpdatingTicks;
+                }
+                H1SetTxWindow(row == 0 ? 1 : 3);
+                if ((H1TxTicksMask() & subBit) == 0)
+                {
+                    H1SetTxTicks(prev);
+                    if (chkVFOSplit != null && chkVFOSplit.Checked != _h1CellSplitSavedSplit)
+                        chkVFOSplit.Checked = _h1CellSplitSavedSplit;
+                    _h1CellSplitSavedTicks = 0;
+                    _h1CellSplitSavedSplit = false;
+                    H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " sub tick refused (receiver unavailable)");
+                }
+                else
+                {
+                    H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " sub VFO is the TX VFO (native sub tick)"
+                        + (HeadlessSubRX.IsEnabled(row) ? " - sub receiver running, tag on its window" : " - sub receiver off"));
+                }
+            }
+            // H2 parity: never leave the split crosshair outside the cell it belongs to.
+            if (chkVFOSplit != null && chkVFOSplit.Checked)
+            {
+                if (row == 0)
+                    VFOASubFreq = H1NativeSubTxClamp(0, VFOASubFreq > 1.0 ? VFOASubFreq : VFOAFreq + 0.005);
+                else
+                    VFOBSubFreq = H1NativeSubTxClamp(1, VFOBSubFreq > 1.0 ? VFOBSubFreq : VFOBFreq + 0.005);
+            }
+            H1PublishCellMeters();
+            H1RxWindowSync();   // publish the TX mask the display draws the crosshair from
+            H1RefreshTxPanel();
+            H1ApplyTxSourceMode("sub-VFO TX state");
+        }
+
         // H1 (M2): a SUB toggle acts on that receiver's sub - the console's multi-RX ticks
         // for RX1/RX2, the headless sub receiver for RX3..RX8.
         private void H1CellSubCycle(object sender, EventArgs e)
@@ -11809,6 +11955,19 @@ for (int zr = 0; zr < 8; zr++)
             // as the transmit VFO without switching the sub receiver; the normal click cycle
             // below is left untouched.
             bool h1shift = (ModifierKeys & Keys.Shift) == Keys.Shift || Common.ShiftKeyDown;
+            // H2: RX1/RX2 cells carry the same SPLT-with-SubOFF state through the console's
+            // native SubVFOA/SubVFOB transmit ticks.
+            if (h1shift && row < 2)
+            {
+                H1ToggleCellSubVfoTx(row);
+                sp.Checked = row == 0
+                    ? (chkEnableMultiRX != null && chkEnableMultiRX.Checked)
+                    : (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked);
+                _h1CellSubCtrl[row] = false;
+                H1CellSubFace(sp);
+                H1FsSync();
+                return;
+            }
             if (h1shift && row >= 2)
             {
                 H1ToggleSpareSubVfoTx(row);
@@ -27340,7 +27499,29 @@ for (int zr = 0; zr < 8; zr++)
                 Audio.TXDSPMode = m;
                 radio.GetDSPTX(0).CurrentDSPMode = m;
                 radio.GetDSPTX(0).TXOsc = 0.0;
-                SetTXFilters(m, tx_filter_low, tx_filter_high);
+                // H2 parity (A6/DEC6): a SPLIT transmit on SubVFOA/SubVFOB follows the owning
+                // window - the sub's filter while it runs, the receiver's filter while it does
+                // not - converted to the positive-offset passband setTXFilters expects.
+                int h1tl = tx_filter_low, h1th = tx_filter_high;
+                if (chkSubVFOATX.Checked)
+                {
+                    if (chkEnableMultiRX.Checked)
+                    {
+                        RadioDSPRX h1srx = radio.GetDSPRX(0, 1);
+                        H1TxFilterFromReceive(m, h1srx.RXFilterLow, h1srx.RXFilterHigh, out h1tl, out h1th);
+                    }
+                    else H1TxFilterFromReceive(m, RX1FilterLow, RX1FilterHigh, out h1tl, out h1th);
+                }
+                else if (chkSubVFOBTX.Checked && rx2_enabled)
+                {
+                    if (chkEnableMultiRX2.Checked)
+                    {
+                        RadioDSPRX h1srx = radio.GetDSPRX(1, 1);
+                        H1TxFilterFromReceive(m, h1srx.RXFilterLow, h1srx.RXFilterHigh, out h1tl, out h1th);
+                    }
+                    else H1TxFilterFromReceive(m, RX2FilterLow, RX2FilterHigh, out h1tl, out h1th);
+                }
+                SetTXFilters(m, h1tl, h1th);
                 CIVController.SplitTrace("TXMODE " + m + " (" + why + ")");
                 if (CIVControllerInstance != null && CIVControllerInstance.IsOpen)
                     CIVControllerInstance.NotifyTxModeChanged();
@@ -32229,6 +32410,14 @@ for (int zr = 0; zr < 8; zr++)
             H1SpacePttTrace("middle-click: win=" + win + " shift=" + h1Shift
                 + " cell=" + h1CellAt + " x=" + pp.X + " y=" + pp.Y);
 
+            // H2: shift+middle-click in an RX1/RX2 cell body arms that receiver's native
+            // SubVFOA/SubVFOB transmit tick (SPLT with the sub receiver off), same as the
+            // cell's SUB pill gesture - it must not fall through to the full-screen toggle.
+            if (h1Shift && Display.H1EightRows && h1CellAt >= 0 && h1CellAt < 2 && win < 0)
+            {
+                H1SetTxWindow(h1CellAt == 0 ? 0 : 2);   // main VFO of that receiver
+                return;
+            }
             // H1 (option A): shift+middle-click anywhere in a spare cell selects that
             // DDC as the voice-TX slice - the passband window is only a few pixels wide,
             // so requiring it made the gesture unusable.
@@ -32276,7 +32465,9 @@ for (int zr = 0; zr < 8; zr++)
                 int w8 = pnlDisplay.Width / 2;
                 int cellX = x - (h1cell / 4) * w8;
                 bool h1subShown = Display.H1RowSubEnabled[h1cell]
-                    || (Display.H1RowTxMask[h1cell] & 2) != 0;
+                    || (Display.H1RowTxMask[h1cell] & 2) != 0
+                    || (h1cell == 0 && chkSubVFOATX != null && chkSubVFOATX.Checked)
+                    || (h1cell == 1 && chkSubVFOBTX != null && chkSubVFOBTX.Checked);
                 if (h1subShown &&
                     Display.H1RowSubWinRight[h1cell] > Display.H1RowSubWinLeft[h1cell] &&
                     cellX > Display.H1RowSubWinLeft[h1cell] - 3 && cellX < Display.H1RowSubWinRight[h1cell] + 3)
@@ -45010,27 +45201,31 @@ private readonly int[] _h1BaseFftSize = new int[8];
             // those bounds belong to RX1/RX2, which is why a wheel over a spare cell used
             // to tune RX1. Per-cell wheel tuning comes with the per-cell slice tuning.
             bool h1SpareCell = false;
+            int h1eightCellRow = -1;
             if (Display.H1EightRows)
             {
-                int h1cellRow = H1CellRowAt(x - left, y - top);
-                h1SpareCell = h1cellRow >= 2;
+                h1eightCellRow = H1CellRowAt(x - left, y - top);
+                h1SpareCell = h1eightCellRow >= 2;
             }
             if (!_mox && !h1SpareCell && x > left && x < right && y > top && y < bottom)
             {
                 int dx = x - left;
                 int dy = y - top;
-                bool rx2Half = rx2_enabled && H1Rx2Half(dx, dy);
+                // H2: in the full window the RX1/RX2 cells are rows 0/1 of the left column,
+                // so the split window belongs to the cell's own row, not the half-screen rule.
+                bool rx2Half = rx2_enabled
+                    && (H1Rx2Half(dx, dy) || (Display.H1EightRows && h1eightCellRow == 1));
 
                 // H1 (user 2026-10-05): overlap with the display, matching the drag grab - a window
                 // pushed against the left edge keeps its wheel tuning over the part that is visible.
                 // H1 (user 2026-12-12): the SPLIT TX window stands in for the sub's window while
                 // the sub receiver is off, so the wheel over it tunes the split TX frequency.
-                if (!rx2Half && (chkEnableMultiRX.Checked || (chkVFOSplit.Checked && chkSubVFOATX.Checked)) &&
+                if (!rx2Half && (chkEnableMultiRX.Checked || chkSubVFOATX.Checked) &&
                     Display.VFOASubWindowRight > Display.VFOASubWindowLeft && Display.VFOASubWindowRight > 0 && Display.VFOASubWindowLeft < pnlDisplay.Width &&
                     dx > Display.VFOASubWindowLeft - 3 && dx < Display.VFOASubWindowRight + 3)
                     return TuneLocation.VFOASubWindow;
 
-                if (rx2Half && (chkEnableMultiRX2.Checked || (chkVFOSplit.Checked && chkSubVFOBTX.Checked)) &&
+                if (rx2Half && (chkEnableMultiRX2.Checked || chkSubVFOBTX.Checked) &&
                     Display.VFOBSubWindowRight > Display.VFOBSubWindowLeft && Display.VFOBSubWindowRight > 0 && Display.VFOBSubWindowLeft < pnlDisplay.Width &&
                     dx > Display.VFOBSubWindowLeft - 3 && dx < Display.VFOBSubWindowRight + 3)
                     return TuneLocation.VFOBSubWindow;
@@ -66515,6 +66710,39 @@ private void incrementMutliMeterDisplayModeRX2()
                 int h1cfRow;
                 if (Display.H1CellCaptionRow(e.X, e.Y, out h1cfRow)) return;
             }
+            // H2 parity: a cell's drawn TX-only crosshair is grabbable even where it lies
+            // under the dB-scale gutter (the gutter otherwise swallows the press before the
+            // per-cell hit tests below). The scale editor still wins everywhere else.
+            if (_h1FullScreenPanafall && e.Button == MouseButtons.Left)
+            {
+                int h1gcell = H1CellRowAt(e.X, e.Y);
+                if (h1gcell >= 0 && h1gcell <= 7)
+                {
+                    bool h1gtx = true;
+                    if (h1gcell >= 2)
+                    {
+                        HeadlessSubRX.State h1gsub = HeadlessSubRX.Get(h1gcell);
+                        h1gtx = h1gsub != null && !h1gsub.Enabled && _h1VoiceTxRx == h1gcell && _h1VoiceTxSub;
+                    }
+                    else if (h1gcell == 0)
+                        h1gtx = chkSubVFOATX != null && chkSubVFOATX.Checked
+                            && !(chkEnableMultiRX != null && chkEnableMultiRX.Checked);
+                    else
+                        h1gtx = chkSubVFOBTX != null && chkSubVFOBTX.Checked
+                            && !(chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked);
+                    int h1gx = e.X - (h1gcell / 4) * H1CellWidthPx();
+                    if (h1gtx && Display.H1RowSubWinRight[h1gcell] > Display.H1RowSubWinLeft[h1gcell]
+                        && h1gx >= Display.H1RowSubWinLeft[h1gcell] - 3
+                        && h1gx <= Display.H1RowSubWinRight[h1gcell] + 3)
+                    {
+                        if (h1gcell >= 2)
+                            H1SpareCellMouseDown(e, h1gcell);
+                        else
+                            H1NativeSubTxDragStart(h1gcell, e.X);
+                        return;
+                    }
+                }
+            }
             // H1 (user 2026-11-21): the dB scale gutter is not a tuning surface - a press there
             // starts nothing, so the double-click below can reset that row's scale.
             if (_h1FullScreenPanafall && e.Button == MouseButtons.Left)
@@ -66561,6 +66789,23 @@ private void incrementMutliMeterDisplayModeRX2()
                     _h1ColorClickCell = h1cell;
                     _h1ColorClickStart = new Point(e.X, e.Y);
                     _h1ColorClickMoved = false;
+                    // H2: the RX1/RX2 split crosshair is a drag/click target like the spare
+                    // cells' TX-only sub window.
+                    int h1ncx = e.X - (h1cell / 4) * H1CellWidthPx();
+                    bool h1nsubTick = h1cell == 0
+                        ? (chkSubVFOATX != null && chkSubVFOATX.Checked)
+                        : (chkSubVFOBTX != null && chkSubVFOBTX.Checked);
+                    bool h1nsubOn = h1cell == 0
+                        ? (chkEnableMultiRX != null && chkEnableMultiRX.Checked)
+                        : (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked);
+                    if (h1nsubTick && !h1nsubOn
+                        && Display.H1RowSubWinRight[h1cell] > Display.H1RowSubWinLeft[h1cell]
+                        && h1ncx >= Display.H1RowSubWinLeft[h1cell] - 3
+                        && h1ncx <= Display.H1RowSubWinRight[h1cell] + 3)
+                    {
+                        H1NativeSubTxDragStart(h1cell, e.X);
+                        return;
+                    }
                 }
                 if (h1cell >= 2)
                 {

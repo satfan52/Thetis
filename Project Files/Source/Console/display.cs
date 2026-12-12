@@ -7309,6 +7309,30 @@ namespace Thetis
                         }
                         H1DrawRxWindow(r == 0 ? 0 : 2, flx, frx, cellW, rowH, h1rx, 0, false, y0, false,
                             m_bDX2_display_filter_brush, m_bDX2_display_filter_brush_solid);
+
+                        // H2 parity (A3): the SPLT-with-SubOFF crosshair - the side's sub VFO is the
+                        // transmit VFO while its sub receiver is off. Drawn on the spectrum pane only,
+                        // with the owning receiver's current-mode filter, after the main window so it
+                        // sits on top - exactly the spare cells' TX-only window.
+                        bool h1subRunning = r == 0 ? sub_rx1_enabled : sub_rx2_enabled;
+                        bool h1subTxTick = ((r == 0) ? (h1_rx_tx_mask & 2) : (h1_rx_tx_mask & 8)) != 0;
+                        if (!h1subRunning && h1subTxTick)
+                        {
+                            long h1sDiff = r == 0 ? (vfoa_sub_hz - vfoa_hz) : (vfob_sub_hz - vfob_hz);
+                            int h1sRit = (r == 0 && !_rx1ClickDisplayCTUN) ? rit_hz : 0;
+                            int h1sfl = r == 0 ? rx1_filter_low : rx2_filter_low;
+                            int h1sfh = r == 0 ? rx1_filter_high : rx2_filter_high;
+                            int h1sl = (int)((float)(h1sfl - h1Low + h1sDiff + h1sRit) / h1width * cellW);
+                            int h1sr = (int)((float)(h1sfh - h1Low + h1sDiff + h1sRit) / h1width * cellW);
+                            int h1txl = Math.Min(h1sl, h1sr), h1txr = Math.Max(h1sl, h1sr);
+                            // H2: keep an in-cell sliver when the passband would fall outside.
+                            if (h1txr < 2) { h1txl = 2; h1txr = 10; }
+                            else if (h1txl > cellW - 2) { h1txr = cellW - 2; h1txl = h1txr - 8; }
+                            H1RowSubWinLeft[r] = h1txl;
+                            H1RowSubWinRight[r] = h1txr;
+                            H1DrawTxWindow(h1txl, h1txr,
+                                cellW, specH, h1rx, 0, false, y0, false);
+                        }
                     }
                 }
 
@@ -10759,6 +10783,14 @@ namespace Thetis
                         {
                             vfob_sub_win_left = h1TxLeft;   // the console's drag / wheel bounds
                             vfob_sub_win_right = h1TxRight;
+                        }
+                        // H2: in the full window the RX1/RX2 cells show this split crosshair too,
+                        // so publish its cell-local bounds for the console's window hit test.
+                        if (H1EightRows && (rx == 1 || rx == 2))
+                        {
+                            H1RowSubWinLeft[rx - 1] = Math.Min(h1TxLeft, h1TxRight);
+                            H1RowSubWinRight[rx - 1] = Math.Max(h1TxLeft, h1TxRight);
+                            H1RowSubOffsetHz[rx - 1] = (int)h1TxOffset;
                         }
                     }
                     else if (!h1SubWindowDrawn)
