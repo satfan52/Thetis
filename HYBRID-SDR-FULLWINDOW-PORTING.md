@@ -443,5 +443,23 @@ Suggested order:
   cell (RX2, 16 pixels) and not on the RX1 cell (0); retuning to the same band removed it
   (0 red pixels); view and state restored; no crash dumps. The RX1/RX2 cell TX flags now
   follow the effective transmit mask so the marker sits on the VFO the PTT really keys.
-- **Next:** operator on-air confirmation of the D4 keyed passband and the A6 keyed
-  passband; then the remaining polish list (F4 tooltip is code-complete).
+- **Phase 8 (A8) - done, tested (deployed `72464e6151f1cdd7`):**
+  the SPLT-with-SubOFF transmit selection is persisted. The TX tag record now carries
+  the sub-VFO state alongside `voiceRx`/`voiceSub` (the sub frequency itself is already
+  in the cell record), and the load reconciles the saved tag with the restored sub
+  state: a running sub keeps the tag on its window, a dormant sub VFO tag stays on the
+  sub VFO (crosshair), and an unusable record (no slice) falls back to the saved
+  RX1/RX2 ticks. A spare TX row whose slice vanishes at runtime is released the same
+  way, and the restored tag refreshes the transmit block and re-applies its mode and
+  filters.
+  Verified by clean close/restart cycles: with RX3's sub VFO as TX the caption returned
+  as `TRANSMIT SubVFO3 · 10M`, the log read `h1tags: restored ... voiceRx=2 voiceSub=1
+  subOff=1`, the cell restored at 28.4 LSB and the crosshair at 28.405000; after
+  switching to the RX1/RX2 tick, the next restart restored `TRANSMIT RX2 · 40M` with
+  `voiceRx=-1 subOff=0` (no stale split). Regression pass on the same build: normal-view
+  cross cue `TRANSMIT RX3 · 10M ⇄ 40M · X-BAND`, cell red `RX≠` tag (161 red pixels),
+  DEC5 caption marker (16), release back to the tick source and the A6 spare-drop trace;
+  console restored; no crash dumps.
+- **Remaining (operator-only):** on-air confirmation of the A6 keyed TX filter path and
+  the D4 keyed passband; F4 tooltip visual check (the tooltip is code-complete and the
+  console's tooltip mechanism is unchanged).

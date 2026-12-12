@@ -8964,8 +8964,13 @@ namespace Thetis
             {
                 List<string> list = new List<string>();
                 list.Add(H1_TAGS_VERSION);
+                // H2 A8: the split-with-sub-off tag is a state the ordinary controls cannot
+                // carry - the cell's sub receiver is off while its sub VFO is the transmit VFO.
+                // The fifth field records that selection; the sub frequency itself lives in
+                // the cell record (sub.FreqHz is written by H1SaveSliceSettings).
                 list.Add("tx/" + H1TxTicksMask() + "," + _h1VoiceTxRx + ","
-                    + (_h1VoiceTxSub ? 1 : 0) + "," + _h1VoiceTxSavedTicks);
+                    + (_h1VoiceTxSub ? 1 : 0) + "," + _h1VoiceTxSavedTicks + ","
+                    + (_h1VoiceTxSubOff ? 1 : 0));
                 int h1mut = 0;
                 if (chkVAC1MUT != null && chkVAC1MUT.Checked) h1mut |= 1;
                 if (chkSubRX1MUT != null && chkSubRX1MUT.Checked) h1mut |= 2;
@@ -8989,7 +8994,7 @@ namespace Thetis
                 bool versioned = false;
                 foreach (string e in list) if (e.Trim() == H1_TAGS_VERSION) { versioned = true; break; }
                 if (!versioned) return;
-                int h1tx = 0, h1vrx = -1, h1vst = 0, h1mut = 0, h1spare = 0;
+                int h1tx = 0, h1vrx = -1, h1vst = 0, h1mut = 0, h1spare = 0, h1vsoff = -1;
                 bool h1vsub = false, h1r1sub = false, h1r2sub = false;
                 foreach (string entry in list)
                 {
@@ -9009,6 +9014,7 @@ namespace Thetis
                                     int.TryParse(p[1], out h1vrx);
                                     h1vsub = p[2].Trim() == "1";
                                     int.TryParse(p[3], out h1vst);
+                                    if (p.Length >= 5) h1vsoff = p[4].Trim() == "1" ? 1 : 0;
                                 }
                                 break;
                             case "mutes": int.TryParse(val, out h1mut); break;
@@ -9029,6 +9035,33 @@ namespace Thetis
                 _h1VoiceTxRx = h1vrx;
                 _h1VoiceTxSub = h1vsub;
                 _h1VoiceTxSavedTicks = h1vst;
+                _h1VoiceTxSubOff = false;
+                // H2 A8: restore the split-with-sub-off state. A dormant sub VFO is only a
+                // valid TX source while its receiver is off; a running sub holds the tag on
+                // its own window (DEC2). An unusable record falls back to the saved ticks.
+                HeadlessSlice h1rslice = (_h1VoiceTxRx >= 2 && _h1VoiceTxRx <= 7)
+                    ? HeadlessSliceManager.Instance.GetSlice(_h1VoiceTxRx) : null;
+                if (h1rslice != null)
+                {
+                    HeadlessSubRX.State h1rsub = HeadlessSubRX.Get(_h1VoiceTxRx);
+                    bool h1rsubOn = h1rsub != null && h1rsub.Enabled;
+                    if (_h1VoiceTxSub)
+                    {
+                        _h1VoiceTxSubOff = !h1rsubOn;   // dormant sub VFO tag = the crosshair
+                        if (!h1rsubOn && h1rsub != null && h1rsub.FreqHz <= 0)
+                            h1rsub.FreqHz = (long)Math.Round(h1rslice.FrequencyMHz * 1e6) + 5000;
+                        if (h1rsubOn && h1vsoff == 1)
+                            H1SpacePttTrace("h1tags: saved sub-off tag but the sub is running - following the sub");
+                    }
+                }
+                else if (_h1VoiceTxRx >= 2)
+                {
+                    H1SpacePttTrace("h1tags: saved spare TX row " + _h1VoiceTxRx
+                        + " has no slice - falling back to the saved ticks");
+                    _h1VoiceTxRx = -1;
+                    _h1VoiceTxSub = false;
+                    _h1VoiceTxSavedTicks = 0;
+                }
                 _h1SpareListenMask = h1spare;
                 _h1Rx1SavedSub = h1r1sub;
                 _h1Rx2SavedSub = h1r2sub;
@@ -9040,8 +9073,11 @@ namespace Thetis
                 H1RxWindowSync();
                 H1PublishCellMeters();
                 H1SpacePttTrace("h1tags: restored tx=" + h1tx + " voiceRx=" + _h1VoiceTxRx
+                    + " voiceSub=" + (_h1VoiceTxSub ? 1 : 0) + " subOff=" + (_h1VoiceTxSubOff ? 1 : 0)
                     + " sub1=" + _h1Rx1SavedSub + " sub2=" + _h1Rx2SavedSub
                     + " listen=0x" + _h1SpareListenMask.ToString("X"));
+                H1RefreshTxPanel();
+                H1ApplySpareTxSourceMode("restored");
             }
             catch { }
         }
@@ -27374,6 +27410,26 @@ for (int zr = 0; zr < 8; zr++)
             _h1SpareTxHighLast = int.MinValue;
         }
 
+        // H2 A8: a spare TX row that cannot be resolved (its slice vanished) must not leave
+        // the PTT pointing at a dead window - hand the transmitter back to the saved ticks.
+        private void H1DropSpareTxToTicks(string why)
+        {
+            if (_h1VoiceTxRx < 0) return;
+            _h1VoiceTxRx = -1;
+            _h1VoiceTxSub = false;
+            _h1VoiceTxSubOff = false;
+            if (_h1VoiceTxSavedTicks != 0)
+            {
+                H1SetTxTicks(_h1VoiceTxSavedTicks);
+                _h1VoiceTxSavedTicks = 0;
+            }
+            H1PublishCellMeters();
+            H1ResetSpareTxModeTracking();
+            H1ApplyTxSourceMode("spare TX dropped: " + why);
+            H1RefreshTxPanel();
+            H1SpacePttTrace("voice TX: spare TX VFO released (" + why + ")");
+        }
+
         private void H1ApplySpareTxSourceMode(string why, bool force = false)
         {
             if (initializing || _h1ApplyingSpareTxMode) return;
@@ -27381,7 +27437,11 @@ for (int zr = 0; zr < 8; zr++)
             try
             {
                 HeadlessSlice sl = HeadlessSliceManager.Instance.GetSlice(_h1VoiceTxRx);
-                if (sl == null) return;
+                if (sl == null)
+                {
+                    H1DropSpareTxToTicks("cell missing");
+                    return;
+                }
                 HeadlessSubRX.State hs = HeadlessSubRX.Get(_h1VoiceTxRx);
                 bool useSub = _h1VoiceTxSub && hs.Enabled;
                 DSPMode m = useSub ? hs.Mode : sl.Mode;
