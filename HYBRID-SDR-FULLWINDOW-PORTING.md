@@ -357,4 +357,29 @@ Suggested order:
     wiring is lost when the RX1 on/off toggle rebuilds the display controls, so the
     full-window toggle has to be re-armed by restarting the console after switching
     RX1 on/off. Worth a separate fix.
-- **Next:** A1 + A2 (the per-cell SPLT-with-SubOFF state and the SUB-pill gesture).
+- **Phase 2 (A1+A2) - done, tested, uncommitted (deployed `16a621e5f6c3b092`):**
+  - a spare cell's sub VFO can be the transmit VFO while its sub receiver is off. The
+    state is entered/left with the approved Shift+click on that cell's SUB pill (the
+    approved tooltip was added); the stored sub frequency is re-clamped into the cell
+    span on entry; CI-V keys the sub frequency with the owning receiver's mode; the
+    caption/status name it `SubVFO3..8`; DEC2 transitions are wired (sub on -> the tag
+    moves onto the running sub window `SubRX3`, sub off -> back to `SubVFO3`, a
+    main/sub-window pick or an RX1/RX2 tick clears the state); leaving it restores the
+    transmit ticks armed before.
+  - the display marks the TX-only sub window with a gold edge and "TX" tag (interim
+    marker; the dedicated spectrum-only crosshair, drag/wheel and the clamps are
+    A3-A5).
+  - tested on the deployed build: Shift+click on RX3's SUB pill at 10M while RX2 was
+    audible on 40M gave the caption `TRANSMIT SubVFO3 · 10M ⇄ 40M · X-BAND` and the red
+    status strip `TX SubVFO3 10M · RX 40M · X-BAND`; the marker is visible in the RX3
+    cell; DEC2 on/off named `SubRX3`/`SubVFO3`; a second Shift+click restored the saved
+    transmit tick; no crash dumps.
+  - verified further before committing: with a remembered sub frequency from another
+    band the state starts 5 kHz beside the main VFO (28.405 inside a 10M cell) instead of
+    clamping to the cell edge; the marker carries the gold edge and TX tag; the status
+    strip reads red `TX SubVFO3 10M · RX 40M · X-BAND`; retuning the cell to 40M
+    re-clamps the marker and the caption band (and back to 10M); DEC2 names
+    `SubRX3`/`SubVFO3`; a second Shift+click restores the saved transmit tick; no crash
+    dumps.
+- **Next:** A3 + A4 + A5 (spectrum-only crosshair, its drag/wheel interaction, and the
+  sub-clamp re-apply on cell retune/zoom). A6/A7 and the cell cross-band visuals follow.

@@ -7556,15 +7556,19 @@ namespace Thetis
             H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH,
                 m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false);
 
-            // VFO B window, when this slice's sub receiver is on
-            if (H1RowSubEnabled[r])
+            // VFO B window when this slice's sub receiver is on - or when the sub VFO is the
+            // transmit VFO while the receiver is off (SPLT-with-SubOFF, H2 A1): the display
+            // marks that frequency so the transmit tag is not invisible.
+            bool h1subShown = H1RowSubEnabled[r] || txSubSel;
+            if (h1subShown)
             {
                 int sl = H1CellPx(h1Low, h1High, cellW, H1RowSubLow[r] + H1RowSubOffsetHz[r]);
                 int sr = H1CellPx(h1Low, h1High, cellW, H1RowSubHigh[r] + H1RowSubOffsetHz[r]);
                 H1RowSubWinLeft[r] = Math.Min(sl, sr);
                 H1RowSubWinRight[r] = Math.Max(sl, sr);
                 H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH,
-                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true);
+                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel,
+                    subAudioCell && H1RowSubEnabled[r], true);
             }
 
             // the tuning cross, centred in the VFO A window like the RX1/RX2 cells

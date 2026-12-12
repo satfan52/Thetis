@@ -8692,6 +8692,7 @@ namespace Thetis
         // have keyed the rig for it (so release restores the radio exactly once).
         private int _h1VoiceTxRx = -1;
         private bool _h1VoiceTxSub = false;       // the sub window is the selected TX VFO
+        private bool _h1VoiceTxSubOff = false;    // H2 A1: sub VFO is TX while the sub receiver is off
         private int _h1VoiceTxSavedTicks = 0;     // RX1/RX2 TX ticks to restore when the spare is dropped
         private bool _h1TxTicksGuard = false;     // our own tick writes are not user choices
         // H1: normal-view panels that must stay hidden while the full-window view is up
@@ -10795,9 +10796,28 @@ for (int zr = 0; zr < 8; zr++)
                         _h1SubSpanHigh[r] = Display.H1RowDisplayHigh[r];
                         HeadlessSubRX.ReclampToCell(r);
                     }
+                    // H2 A1: while the sub VFO is the transmit VFO the marker must stay inside
+                    // the cell - a retune, zoom or pan re-applies the headless clamp. This has to
+                    // run even with the sub receiver off, where ReclampToCell is a no-op.
+                    if (_h1VoiceTxRx == r && _h1VoiceTxSub && sub.FreqHz > 0
+                        && Display.H1RowSpanValid[r]
+                        && Display.H1RowDisplayHigh[r] > Display.H1RowDisplayLow[r])
+                    {
+                        int h1off = (int)Math.Round(sub.FreqHz - centre * 1e6);
+                        if (h1off < (int)Display.H1RowDisplayLow[r] - 2
+                            || h1off > (int)Display.H1RowDisplayHigh[r] + 2)
+                        {
+                            HeadlessSubRX.SetFreq(r, sub.FreqHz);   // clamps into the cell span
+                            sub = HeadlessSubRX.Get(r);
+                        }
+                    }
+
                     // a sub that was just switched on has no frequency yet: draw its
                     // window on the centre rather than at a huge negative offset
-                    Display.H1RowSubOffsetHz[r] = (sub.Enabled && sub.FreqHz > 0) ? (int)Math.Round(sub.FreqHz - centre * 1e6) : 0;
+                    // H2 A1: the sub can be the transmit VFO while its receiver is off - keep
+                    // publishing its position then, so the display can mark that window.
+                    bool subShown = sub.Enabled || (_h1VoiceTxRx == r && _h1VoiceTxSub);
+                    Display.H1RowSubOffsetHz[r] = (subShown && sub.FreqHz > 0) ? (int)Math.Round(sub.FreqHz - centre * 1e6) : 0;
 
                     // running slice: the WDSP S-meter; dormant slice: the analyser
                     // trace peak is the honest fallback (its channel meter is frozen).
@@ -11018,6 +11038,10 @@ for (int zr = 0; zr < 8; zr++)
                 Controls.Add(sp);
                 h1cellSub[row] = sp;
                 _h1CellSubControls.Add(sp);
+                if (row >= 2 && toolTip1 != null)
+                    toolTip1.SetToolTip(sp, "Click: sub receiver on / off / control."
+                        + Environment.NewLine + Environment.NewLine
+                        + "Shift+click: transmit on this receiver's sub VFO with the sub receiver off.");
             }
 
             h1FsTunePill = NewSubPill("h1FsTunePill", "TUN");
@@ -11380,6 +11404,7 @@ for (int zr = 0; zr < 8; zr++)
             }
             _h1VoiceTxRx = -1;
             _h1VoiceTxSub = false;
+            _h1VoiceTxSubOff = false;
             _h1VoiceTxSavedTicks = 0;
             H1PublishCellMeters();
             H1SpacePttTrace("voice TX: RX1/RX2 tick selected - spare TX VFO dropped");
@@ -11409,6 +11434,7 @@ for (int zr = 0; zr < 8; zr++)
             }
             _h1VoiceTxRx = clear ? -1 : row;
             _h1VoiceTxSub = clear ? false : sub;
+            _h1VoiceTxSubOff = false;   // H2 A1: a main/sub-window pick is not the sub-VFO state
             if (clear && _h1VoiceTxSavedTicks != 0)
             {
                 H1SetTxTicks(_h1VoiceTxSavedTicks);
@@ -11447,10 +11473,12 @@ for (int zr = 0; zr < 8; zr++)
                     if (_h1VoiceTxSub)
                     {
                         HeadlessSubRX.State h1sub = HeadlessSubRX.Get(_h1VoiceTxRx);
-                        if (h1sub.Enabled && h1sub.FreqHz > 0)
+                        if (h1sub.FreqHz > 0)
                         {
                             f = h1sub.FreqHz / 1e6;
-                            m = h1sub.Mode;
+                            // H2 A1: with the sub receiver off the PTT still keys the sub VFO;
+                            // the sideband follows the owning receiver, like SPLT on RX1/RX2.
+                            m = h1sub.Enabled ? h1sub.Mode : sl.Mode;
                         }
                     }
                     // the transmitted sideband must match the selected slice's mode
@@ -11594,6 +11622,71 @@ for (int zr = 0; zr < 8; zr++)
             catch { }
         }
 
+        // H2 A1 (DEC1/DEC2): Shift+click on a spare cell's SUB pill puts the transmit tag on
+        // that cell's sub VFO while the sub receiver stays off - the full-window SPLT. The
+        // stored sub frequency is re-clamped into the cell's drawn span, so the marker and the
+        // PTT frequency always sit inside the cell. A second shift+click leaves the state and
+        // restores the transmit ticks that were armed before.
+        private void H1ToggleSpareSubVfoTx(int row)
+        {
+            if (row < 2 || row > 7) return;
+            if (_h1VoiceTxKeyed)
+            {
+                H1SpacePttTrace("sub-VFO TX: keyed - the transmit source cannot move");
+                return;
+            }
+            bool active = (_h1VoiceTxRx == row && _h1VoiceTxSub && _h1VoiceTxSubOff);
+            if (active)
+            {
+                _h1VoiceTxRx = -1;
+                _h1VoiceTxSub = false;
+                _h1VoiceTxSubOff = false;
+                if (_h1VoiceTxSavedTicks != 0)
+                {
+                    H1SetTxTicks(_h1VoiceTxSavedTicks);
+                    _h1VoiceTxSavedTicks = 0;
+                }
+                H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " released");
+            }
+            else
+            {
+                HeadlessSlice sl = HeadlessSliceManager.Instance.GetSlice(row);
+                if (sl == null) return;
+                if (_h1VoiceTxRx < 0)
+                {
+                    _h1VoiceTxSavedTicks = H1TxTicksMask();
+                    H1SetTxTicks(0);
+                }
+                _h1VoiceTxRx = row;
+                _h1VoiceTxSub = true;
+                _h1VoiceTxSubOff = true;
+                HeadlessSubRX.State h1sub = HeadlessSubRX.Get(row);
+                double mainHz = sl.FrequencyMHz * 1e6;
+                long hz = h1sub.FreqHz;
+                // H2 A1: a sub frequency remembered from another band would be clamped to the
+                // very edge of this cell (mostly behind the dB gutter). Start beside the main
+                // VFO then, like a first split on RX1/RX2.
+                bool h1usable = false;
+                if (hz > 0 && Display.H1RowSpanValid[row]
+                    && Display.H1RowDisplayHigh[row] > Display.H1RowDisplayLow[row])
+                {
+                    double h1off = hz - mainHz;
+                    h1usable = h1off >= Display.H1RowDisplayLow[row] && h1off <= Display.H1RowDisplayHigh[row];
+                }
+                else if (hz > 0)
+                {
+                    h1usable = Math.Abs(hz - mainHz) < 45000.0;
+                }
+                if (!h1usable || Math.Abs(hz - mainHz) < 1.0) hz = (long)Math.Round(mainHz + 5000.0);
+                HeadlessSubRX.SetFreq(row, hz);     // clamps to the cell's drawn span
+                H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " sub "
+                    + (HeadlessSubRX.Get(row).FreqHz / 1e6).ToString("f6")
+                    + " (sub receiver stays off)");
+            }
+            H1PublishCellMeters();
+            H1RefreshTxPanel();
+        }
+
         // H1 (M2): a SUB toggle acts on that receiver's sub - the console's multi-RX ticks
         // for RX1/RX2, the headless sub receiver for RX3..RX8.
         private void H1CellSubCycle(object sender, EventArgs e)
@@ -11604,6 +11697,19 @@ for (int zr = 0; zr < 8; zr++)
             foreach (KeyValuePair<int, CheckBoxTS> kv in h1cellSub)
                 if (kv.Value == sp) { row = kv.Key; break; }
             if (row < 0) return;
+            // H2 A1 (DEC1): Shift+click on a spare cell's SUB pill selects that cell's sub VFO
+            // as the transmit VFO without switching the sub receiver; the normal click cycle
+            // below is left untouched.
+            bool h1shift = (ModifierKeys & Keys.Shift) == Keys.Shift || Common.ShiftKeyDown;
+            if (h1shift && row >= 2)
+            {
+                H1ToggleSpareSubVfoTx(row);
+                sp.Checked = HeadlessSubRX.IsEnabled(row);
+                _h1CellSubCtrl[row] = false;
+                H1CellSubFace(sp);
+                H1FsSync();
+                return;
+            }
             bool subOn = row == 0 ? (chkEnableMultiRX != null && chkEnableMultiRX.Checked)
                        : row == 1 ? (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked)
                        : HeadlessSubRX.IsEnabled(row);
@@ -11668,6 +11774,20 @@ for (int zr = 0; zr < 8; zr++)
                 }
             }
             catch { }
+            // H2 A1 (DEC2): a spare sub that holds the transmit tag keeps it when the SUB is
+            // switched - on: the tag moves onto the now-running sub window; off: the tag stays
+            // on the sub VFO and the display marks that VFO as the transmit window.
+            if (row >= 2 && _h1VoiceTxRx == row && _h1VoiceTxSub)
+            {
+                _h1VoiceTxSubOff = !HeadlessSubRX.IsEnabled(row);
+                if (_h1VoiceTxSubOff)
+                {
+                    HeadlessSubRX.State h1sub = HeadlessSubRX.Get(row);
+                    if (h1sub.FreqHz > 0) HeadlessSubRX.SetFreq(row, h1sub.FreqHz);
+                }
+                H1PublishCellMeters();
+                H1RefreshTxPanel();
+            }
             // H1 (audio fix 2026-11-21, third): the native VAC route outlives the listen mask.
             // Switching a spare SUB off clears its listen bit but left the route as it was, so
             // switching the SUB back on replayed the sub although no RX tag was lit. Recompute
@@ -27159,8 +27279,12 @@ for (int zr = 0; zr < 8; zr++)
             {
                 if (_h1VoiceTxRx >= 2 && _h1VoiceTxRx <= 7)
                 {
-                    bool sub = _h1VoiceTxSub && HeadlessSubRX.IsEnabled(_h1VoiceTxRx);
-                    return (sub ? "SubRX" : "RX") + (_h1VoiceTxRx + 1).ToString();
+                    // H2 A1: with the sub receiver off the tag can still sit on the sub VFO
+                    // (SPLT-with-SubOFF); name the VFO, not a receiver that is not running.
+                    if (_h1VoiceTxSub)
+                        return (HeadlessSubRX.IsEnabled(_h1VoiceTxRx) ? "SubRX" : "SubVFO")
+                            + (_h1VoiceTxRx + 1).ToString();
+                    return "RX" + (_h1VoiceTxRx + 1).ToString();
                 }
                 // H1 (user 2026-12-12): with RX1 switched off the console keys RX2's VFOs
                 // (TXFreq falls back to VFO B/SubVFOB), so an RX1-off transmitter is named as
@@ -32283,10 +32407,10 @@ for (int zr = 0; zr < 8; zr++)
                         if (_h1VoiceTxSub)
                         {
                             HeadlessSubRX.State sub = HeadlessSubRX.Get(_h1VoiceTxRx);
-                            if (sub.Enabled && sub.FreqHz > 0)
+                            if (sub.FreqHz > 0)
                             {
                                 f = sub.FreqHz / 1e6;
-                                nm = "SubRX" + (_h1VoiceTxRx + 1).ToString();
+                                nm = (sub.Enabled ? "SubRX" : "SubVFO") + (_h1VoiceTxRx + 1).ToString();
                             }
                         }
                         if (f > 0.0)
