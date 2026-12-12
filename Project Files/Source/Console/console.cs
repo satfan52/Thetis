@@ -27158,8 +27158,13 @@ for (int zr = 0; zr < 8; zr++)
                     bool sub = _h1VoiceTxSub && HeadlessSubRX.IsEnabled(_h1VoiceTxRx);
                     return (sub ? "SubRX" : "RX") + (_h1VoiceTxRx + 1).ToString();
                 }
-                if (chkSubVFOATX != null && chkSubVFOATX.Checked) return "SubRX1";
-                if (rx2_enabled && chkSubVFOBTX != null && chkSubVFOBTX.Checked) return "SubRX2";
+                // H1 (user 2026-12-12): a SPLIT-only transmit sits on the sub VFO - SubVFOA or
+                // SubVFOB - because the sub receiver itself is switched off. Only name the sub
+                // receiver when that receiver is actually running.
+                if (chkSubVFOATX != null && chkSubVFOATX.Checked)
+                    return chkEnableMultiRX.Checked ? "SubRX1" : "SubVFOA";
+                if (rx2_enabled && chkSubVFOBTX != null && chkSubVFOBTX.Checked)
+                    return (rx2_enabled && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFOB";
                 if (rx2_enabled && chkVFOBTX != null && chkVFOBTX.Checked) return "RX2";
                 return "RX1";
             }
@@ -32209,9 +32214,11 @@ for (int zr = 0; zr < 8; zr++)
 
                 for (int i = 0; i < 4; i++)
                 {
-                    // H1 (user 2026-12-12): the cue follows the receivers that are switched ON and
-                    // tuned, not only the windows currently in the audio path - a receiver sitting
-                    // on another band is cross-band operation even while its audio tag is muted.
+                    // H1 (user 2026-12-12): cross band is about what is being LISTENED to - only
+                    // windows wearing an RX tag (the audio path) are compared with the TX band. A
+                    // receiver tuned to another band but silent is not cross-band operation.
+                    if ((audio & (1 << i)) == 0) continue;
+
                     double f;
                     int xvtr;
                     bool sideA = (i < 2);
