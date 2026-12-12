@@ -46,6 +46,7 @@ def main():
         app._loading = True
         sent = []
         app.send = lambda c: sent.append(c)
+        app.power_on = True        # the radio is on for these PTT tests
 
         # ---- 1. PTT while disconnected ----------------------------------
         app.connected = False

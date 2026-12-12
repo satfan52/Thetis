@@ -2719,6 +2719,8 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
             sendRITOffset(1, consoleThreadSafe.RITValue);
             sendXITOffset(0, consoleThreadSafe.XITValue);
             sendXITOffset(1, consoleThreadSafe.XITValue);
+            SendSubNoiseState(0);
+            SendSubNoiseState(1);
             sendLock(0, consoleThreadSafe.VFOALock);
             if (bRX2Enabled)
             {
@@ -3175,6 +3177,24 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
                 m_tciPttActive = false;
 			}
 			clearQueuedTxAudio();
+            // H1 (user 2026-11-28): a client that disappears must not leave the
+            // console RX gates listening for it - release every audio stream it
+            // had enabled (they are also cleared so a reconnect starts clean).
+            System.Collections.Generic.List<int> tciAudioWanted = null;
+            lock (m_objStreamLock)
+            {
+                if (m_audioStreamEnabled.Count > 0)
+                {
+                    tciAudioWanted = new System.Collections.Generic.List<int>(m_audioStreamEnabled);
+                    m_audioStreamEnabled.Clear();
+                }
+            }
+            if (tciAudioWanted != null)
+            {
+                foreach (int tciAudioRx in tciAudioWanted)
+                    TCPIPtciServer.SetTciAudioRequested(tciAudioRx, false);
+                server?.RefreshTciAudioGains();
+            }
             clearRxAudioStreamState();
             server?.ReleaseActiveTxAudioListener(this);
 			server?.RefreshTxAudioSourceState();
@@ -4202,6 +4222,68 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
             sendTextFrame("sub_agc_gain:" + rx + "," + gain + ";");
         }
 
+        // H1 (user 2026-11-28): sub-receiver noise switches.
+        private void handleSubNoise(string[] args, int kind)
+        {
+            if (consoleThreadSafe == null || args == null || args.Length < 2) return;
+            if (!int.TryParse(args[0], out int rx)) return;
+            if (rx < 0 || rx > 1) return;
+            if (!bool.TryParse(args[1], out bool on)) return;
+            if (consoleThreadSafe.InvokeRequired)
+                consoleThreadSafe.Invoke(new System.Action(() =>
+                {
+                    consoleThreadSafe.H1SubNoiseSet(rx, kind, on);
+                    SendSubNoiseState(rx);
+                }));
+            else
+            {
+                consoleThreadSafe.H1SubNoiseSet(rx, kind, on);
+                SendSubNoiseState(rx);
+            }
+        }
+
+        private void handleSubNrEx(string[] args)
+        {
+            if (consoleThreadSafe == null || args == null || args.Length < 3) return;
+            if (!int.TryParse(args[0], out int rx)) return;
+            if (rx < 0 || rx > 1) return;
+            if (!bool.TryParse(args[1], out bool on)) return;
+            if (!int.TryParse(args[2], out int mode)) return;
+            int target = on ? Math.Max(1, Math.Min(4, mode)) : 0;
+            if (consoleThreadSafe.InvokeRequired)
+                consoleThreadSafe.Invoke(new System.Action(() =>
+                {
+                    consoleThreadSafe.H1SubNrModeSet(rx, target);
+                    SendSubNrState(rx);
+                }));
+            else
+            {
+                consoleThreadSafe.H1SubNrModeSet(rx, target);
+                SendSubNrState(rx);
+            }
+        }
+
+        private void SendSubNrState(int rx)
+        {
+            if (consoleThreadSafe == null) return;
+            int mode = consoleThreadSafe.H1SubNrModeGet(rx);
+            string on = (mode > 0).ToString().ToLower();
+            sendTextFrame("sub_nr:" + rx + "," + on + ";");
+            sendTextFrame("sub_nr_enable_ex:" + rx + "," + on + "," + mode + ";");
+        }
+
+        private void SendSubNoiseState(int rx)
+        {
+            if (consoleThreadSafe == null) return;
+            SendSubNrState(rx);
+            string anf = consoleThreadSafe.H1SubNoiseGet(rx, 1).ToString().ToLower();
+            string snb = consoleThreadSafe.H1SubNoiseGet(rx, 2).ToString().ToLower();
+            string bin = consoleThreadSafe.H1SubNoiseGet(rx, 3).ToString().ToLower();
+            sendTextFrame("sub_anf:" + rx + "," + anf + ";");
+            sendTextFrame("sub_snb:" + rx + "," + snb + ";");
+            sendTextFrame("sub_bin:" + rx + "," + bin + ";");
+        }
+
         private void handleTrxMessage(string[] args)
 		{
 			int rx = 0;
@@ -4210,6 +4292,12 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
 			bool bOK = int.TryParse(args[0], out rx);
 			if (bOK && args.Length > 1)
 				bOK = bool.TryParse(args[1], out bMox);
+
+            if (bMox && bOK && consoleThreadSafe != null && !consoleThreadSafe.PowerOn)
+            {
+                TciLog.Log("[TCIServer] MOX ignored - radio is off");
+                return;
+            }
 
 			if (args.Length > 1)
 			{ 
@@ -4291,7 +4379,7 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
 
 					if (effectiveRx == 0)
 					{
-						if (consoleThreadSafe.RX2Enabled && !consoleThreadSafe.VFOBTX)
+						if (!consoleThreadSafe.VFOATX)
 							consoleThreadSafe.VFOATX = true;
 
 						if (consoleThreadSafe.MOX != bMox)
@@ -5188,6 +5276,51 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
 					bOK = bool.TryParse(args[1], out tune);
                 if (bOK)
                 {
+                    if (tune && consoleThreadSafe != null && !consoleThreadSafe.PowerOn)
+                    {
+                        // H1 (user 2026-11-28): never turn Tune on with the radio
+                        // off - the console would pop "Power must be on..." and the
+                        // zero TX frequency could trip the out-of-band dialog.
+                        TciLog.Log("[TCIServer.handleTune] ignored - radio is off");
+                        sendTune(rx, false);
+                        return;
+                    }
+                    if (tune && consoleThreadSafe != null)
+                    {
+                        // H1 (user 2026-11-28): a TCI Tune request names the
+                        // transmitting receiver; select its TX VFO exactly like
+                        // a TCI MOX does, so a GUI window TX tag is not a
+                        // prerequisite for a TCI client's Tune carrier.
+                        int effectiveRx = rx;
+                        if (effectiveRx == 0 && consoleThreadSafe.RX2Enabled)
+                        {
+                            bool onlyRx2Audio;
+                            lock (m_objStreamLock)
+                            {
+                                onlyRx2Audio = m_audioStreamEnabled.Contains(1) &&
+                                               !m_audioStreamEnabled.Contains(0);
+                            }
+                            if (onlyRx2Audio) effectiveRx = 1;
+                        }
+                        if (effectiveRx == 0)
+                        {
+                            if (!consoleThreadSafe.VFOATX)
+                                consoleThreadSafe.VFOATX = true;
+                        }
+                        else if (consoleThreadSafe.RX2Enabled)
+                        {
+                            if (!consoleThreadSafe.VFOBTX)
+                                consoleThreadSafe.VFOBTX = true;
+                        }
+                        else if (!consoleThreadSafe.VFOATX)
+                        {
+                            consoleThreadSafe.VFOATX = true;   // RX2 off: use RX1
+                        }
+                        TciLog.Log("[TCIServer.handleTune] tune=" + tune + " rx=" + rx
+                            + " effectiveRx=" + effectiveRx
+                            + " VFOATX=" + consoleThreadSafe.VFOATX
+                            + " VFOBTX=" + consoleThreadSafe.VFOBTX);
+                    }
 					if(consoleThreadSafe.TUN != tune)
 						consoleThreadSafe.TUN = tune;
                 }
@@ -6147,6 +6280,21 @@ private void handleTXFilterBandEx(string[] args)
                         break;
                     case "sub_agc_gain":
                         handleSubAgcGain(args);
+                        break;
+                    case "sub_nr":
+                        handleSubNoise(args, 0);
+                        break;
+                    case "sub_nr_enable_ex":
+                        handleSubNrEx(args);
+                        break;
+                    case "sub_anf":
+                        handleSubNoise(args, 1);
+                        break;
+                    case "sub_snb":
+                        handleSubNoise(args, 2);
+                        break;
+                    case "sub_bin":
+                        handleSubNoise(args, 3);
                         break;
                     case "split_enable":
                         handleSplitEnableMessage(args);
@@ -7196,6 +7344,11 @@ private void handleTXFilterBandEx(string[] args)
                 else m_audioStreamEnabled.Remove(receiver);
             }
 
+            // H1 (user 2026-11-28): tell the console the TCI RX audio consumer
+            // changed - it opens/closes the console receiver output gates.
+            TCPIPtciServer.SetTciAudioRequested(receiver, enable);
+            m_server?.RefreshTciAudioGains();
+
             if (!enable)
                 clearRxAudioStateForReceiver(receiver);
 
@@ -7422,6 +7575,48 @@ private void handleTXFilterBandEx(string[] args)
         private TCITxStereoInputMode m_txStereoInputMode = TCITxStereoInputMode.Both;
         private TCICWController m_cwController = null;
         private int m_cwInternalMacroSpeedUpdates = 0;
+
+        // H1 (user 2026-11-28): TCI RX audio clients are consumers of the console
+        // receivers. Count them so the console can open RX1/RX2's output gates
+        // while a client streams audio (independently of the GUI RX tags) and
+        // close them again when the last stream stops or the client disappears.
+        private static readonly object s_tciAudioWantedLock = new object();
+        private static readonly int[] s_tciAudioWanted = new int[2];
+
+        internal static bool IsTciAudioRequested(int trx)
+        {
+            if (trx < 0 || trx > 1) return false;
+            lock (s_tciAudioWantedLock)
+            {
+                return s_tciAudioWanted[trx] > 0;
+            }
+        }
+
+        internal static void SetTciAudioRequested(int trx, bool on)
+        {
+            if (trx < 0 || trx > 1) return;
+            lock (s_tciAudioWantedLock)
+            {
+                if (on) s_tciAudioWanted[trx]++;
+                else if (s_tciAudioWanted[trx] > 0) s_tciAudioWanted[trx]--;
+            }
+        }
+
+        internal void RefreshTciAudioGains()
+        {
+            try
+            {
+                // This runs on the TCI listener thread: hand the gain re-apply to
+                // the console UI thread instead of touching WinForms controls here.
+                Console c = _console;
+                if (c == null) return;
+                if (c.InvokeRequired)
+                    c.BeginInvoke(new System.Windows.Forms.MethodInvoker(c.H1TciAudioStreamChanged));
+                else
+                    c.H1TciAudioStreamChanged();
+            }
+            catch { }
+        }
 
         private frmLog _log;
 

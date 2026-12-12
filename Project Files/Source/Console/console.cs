@@ -3400,6 +3400,12 @@ namespace Thetis
                 return;
             }
 
+            // H1 (user 2026-11-28): never persist a keyed transmitter state. Saving
+            // chkMOX/chkTUN while they were checked made the next start-up restore a
+            // keyed radio before power-on ("Out Of Band" with TX freq 0 / "Power must
+            // be on to turn on the Tune function" dialogs).
+            if (c.Name == "chkMOX" || c.Name == "chkTUN") return;
+
             if (c.GetType() == typeof(CheckBoxTS))
                 a.Add(c.Name + "/" + ((CheckBoxTS)c).Checked.ToString());
             else if (c.GetType() == typeof(ComboBoxTS))
@@ -5205,6 +5211,14 @@ namespace Thetis
                         break;
                     case "chkRX2Squelch_checkstate":
                         chkRX2Squelch.CheckState = (CheckState)(Enum.Parse(typeof(CheckState), val));
+                        break;
+
+                    case "chkMOX":
+                    case "chkTUN":
+                        // H1 (user 2026-11-28): an old database may still carry a
+                        // keyed state - never restore it; the transmitter is not on.
+                        if (ctrls.ContainsKey(name))
+                            ((CheckBoxTS)ctrls[name]).Checked = false;
                         break;
 
                     case var nam when name.StartsWith("chk"):
@@ -13319,6 +13333,79 @@ for (int zr = 0; zr < 8; zr++)
                 H1SyncSubFromParent(rx + 1);        // already ticked: re-take the set now
         }
 
+        // H1 (user 2026-11-28): the sub receiver's noise controls, for TCI.
+        // kind: 0 NR, 1 ANF, 2 SNB (spectral noise blanker), 3 BIN.
+        private CheckBoxTS H1SubNoisePill(int rx, int kind)
+        {
+            if (rx == 0)
+            {
+                if (kind == 0) return chkSubRX1NR;
+                if (kind == 1) return chkSubRX1ANF;
+                if (kind == 2) return chkSubRX1NB2;
+                if (kind == 3) return chkSubRX1BIN;
+            }
+            else if (rx == 1)
+            {
+                if (kind == 0) return chkSubRX2NR;
+                if (kind == 1) return chkSubRX2ANF;
+                if (kind == 2) return chkSubRX2NB2;
+                if (kind == 3) return chkSubRX2BIN;
+            }
+            return null;
+        }
+
+        public bool H1SubNoiseGet(int rx, int kind)
+        {
+            CheckBoxTS pill = H1SubNoisePill(rx, kind);
+            return pill != null && pill.Checked;
+        }
+
+        // H1 (user 2026-11-28): the sub's NR type - 0 off, 1..4 = NR1..NR4,
+        // exactly the full-window 8-DDC NR cycle.
+        public int H1SubNrModeGet(int rx)
+        {
+            if (rx < 0 || rx > 1) return 0;
+            CheckBoxTS pill = H1SubNoisePill(rx, 0);
+            if (pill == null || !pill.Checked) return 0;
+            return _sub_nr_selected[rx];
+        }
+
+        public void H1SubNrModeSet(int rx, int mode)
+        {
+            if (rx < 0 || rx > 1) return;
+            if (mode < 0) mode = 0;
+            if (mode > 4) mode = 4;
+            _sub_nr_selected[rx] = mode;
+            ApplySubNR(rx + 1);
+        }
+
+        public void H1SubNoiseSet(int rx, int kind, bool on)
+        {
+            if (rx < 0 || rx > 1 || kind < 0 || kind > 3) return;
+            CheckBoxTS pill = H1SubNoisePill(rx, kind);
+            if (pill == null) return;
+            bool old = rx == 0 ? _sub_console_updating : _sub2_console_updating;
+            if (rx == 0) _sub_console_updating = true; else _sub2_console_updating = true;
+            try
+            {
+                if (kind == 0 && on && _sub_nr_selected[rx] < 1)
+                    _sub_nr_selected[rx] = 1;
+                pill.Checked = on;
+            }
+            finally
+            {
+                if (rx == 0) _sub_console_updating = old; else _sub2_console_updating = old;
+            }
+            try
+            {
+                if (kind == 0) SetSubNRRun(rx + 1, on);
+                else if (kind == 1) radio.GetDSPRX(rx, 1).AutoNotchFilter = on;
+                else if (kind == 2) WDSP.SetRXASNBARun(WDSP.id((uint)(rx * 2), 1u), on);
+                else if (kind == 3) radio.GetDSPRX(rx, 1).BinOn = on;
+            }
+            catch { }
+        }
+
 
         private void chkVAC2MUT_CheckedChanged(object sender, EventArgs e)
         {
@@ -13586,7 +13673,8 @@ for (int zr = 0; zr < 8; zr++)
                 s.BinOn = chkSubRX1BIN != null && chkSubRX1BIN.Checked;
                 WDSP.SetRXASNBARun(WDSP.id(0, 1), chkSubRX1NB2 != null && chkSubRX1NB2.Checked);
                 SetSubNRRun(1, chkSubRX1NR != null && chkSubRX1NR.Checked);
-                if (chkSubRX1MUT != null && chkSubRX1MUT.Checked) s.RXOutputGain = 0.0;
+                if (TCPIPtciServer.IsTciAudioRequested(0)) s.RXOutputGain = 0.5;
+                else if (chkSubRX1MUT != null && chkSubRX1MUT.Checked) s.RXOutputGain = 0.0;
                 else s.RXOutputGain = (double)ptbRX1Gain.Value / ptbRX1Gain.Maximum;
             }
             else
@@ -13612,7 +13700,8 @@ for (int zr = 0; zr < 8; zr++)
                 s.BinOn = chkSubRX2BIN != null && chkSubRX2BIN.Checked;
                 WDSP.SetRXASNBARun(WDSP.id(2, 1), chkSubRX2NB2 != null && chkSubRX2NB2.Checked);
                 SetSubNRRun(2, chkSubRX2NR != null && chkSubRX2NR.Checked);
-                if (chkSubRX2MUT != null && chkSubRX2MUT.Checked) s.RXOutputGain = 0.0;
+                if (TCPIPtciServer.IsTciAudioRequested(1)) s.RXOutputGain = 0.5;
+                else if (chkSubRX2MUT != null && chkSubRX2MUT.Checked) s.RXOutputGain = 0.0;
                 else
                 {
                     // an accidental zero volume must not leave SubRX2 permanently silent
@@ -31987,26 +32076,35 @@ for (int zr = 0; zr < 8; zr++)
         {
             try
             {
+                // H1 (user 2026-11-28): a TCI audio client is a consumer of the
+                // console receivers - while it is streaming TRX0/TRX1 the four
+                // output gates open at the headless receivers' 0.5 baseline, so
+                // the 50001 audio does not depend on the GUI RX tags. Without a
+                // TCI audio client (or after it stops) the normal listen-tag law
+                // is used again and the console audio path closes.
+                bool tci0 = TCPIPtciServer.IsTciAudioRequested(0);
+                bool tci1 = TCPIPtciServer.IsTciAudioRequested(1);
+
                 switch (channel)
                 {
                     case 0:
-                        radio.GetDSPRX(0, 0).RXOutputGain =
-                            (chkVAC1MUT == null || !chkVAC1MUT.Checked) && !(chkMUT.Checked && m_bMuteWillMuteVAC1)
+                        radio.GetDSPRX(0, 0).RXOutputGain = tci0 ? 0.5
+                            : (chkVAC1MUT == null || !chkVAC1MUT.Checked) && !(chkMUT.Checked && m_bMuteWillMuteVAC1)
                             ? (double)ptbRX0Gain.Value / ptbRX0Gain.Maximum : 0.0;
                         break;
                     case 1:
-                        radio.GetDSPRX(0, 1).RXOutputGain =
-                            (chkSubRX1MUT == null || !chkSubRX1MUT.Checked) && !(chkMUT.Checked && m_bMuteWillMuteVAC1)
+                        radio.GetDSPRX(0, 1).RXOutputGain = tci0 ? 0.5
+                            : (chkSubRX1MUT == null || !chkSubRX1MUT.Checked) && !(chkMUT.Checked && m_bMuteWillMuteVAC1)
                             ? (double)ptbRX1Gain.Value / ptbRX1Gain.Maximum : 0.0;
                         break;
                     case 2:
-                        radio.GetDSPRX(1, 0).RXOutputGain =
-                            (chkVAC2MUT == null || !chkVAC2MUT.Checked) && !(chkRX2Mute.Checked && m_bMuteWillMuteVAC2)
+                        radio.GetDSPRX(1, 0).RXOutputGain = tci1 ? 0.5
+                            : (chkVAC2MUT == null || !chkVAC2MUT.Checked) && !(chkRX2Mute.Checked && m_bMuteWillMuteVAC2)
                             ? (double)ptbRX2Gain.Value / ptbRX2Gain.Maximum : 0.0;
                         break;
                     case 3:
-                        radio.GetDSPRX(1, 1).RXOutputGain =
-                            (chkSubRX2MUT == null || !chkSubRX2MUT.Checked) && !(chkRX2Mute.Checked && m_bMuteWillMuteVAC2)
+                        radio.GetDSPRX(1, 1).RXOutputGain = tci1 ? 0.5
+                            : (chkSubRX2MUT == null || !chkSubRX2MUT.Checked) && !(chkRX2Mute.Checked && m_bMuteWillMuteVAC2)
                             ? (double)ptbRX2SubGain.Value / ptbRX2SubGain.Maximum : 0.0;
                         break;
                 }
@@ -32024,6 +32122,22 @@ for (int zr = 0; zr < 8; zr++)
                 H1ApplyRxGain(2);
             if (ptbRX2SubGain != null && chkSubRX2MUT != null)
                 H1ApplyRxGain(3);
+        }
+
+        // H1 (user 2026-11-28): a TCI client started/stopped an RX audio stream.
+        // Re-gate the console receivers so the TCI tap is audible without the GUI
+        // RX tags, and silent again once the client stops.
+        public void H1TciAudioStreamChanged()
+        {
+            try
+            {
+                H1ApplyRxChannelGains();
+                if (chkEnableMultiRX != null && chkEnableMultiRX.Checked)
+                    ApplySubOwnSettings(1);
+                if (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked && rx2_enabled)
+                    ApplySubOwnSettings(2);
+            }
+            catch { }
         }
 
         // H1: publish the audio and transmit state to the display, which paints the windows with it.
@@ -55281,6 +55395,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 txtVFOAFreq_LostFocus(this, EventArgs.Empty);
                 txtVFOBFreq_LostFocus(this, EventArgs.Empty);
                 chkMON_CheckedChanged(this, EventArgs.Empty);
+                // H1 (user 2026-11-28): returning from a SubRX tick to the VFO A tick
+                // must restore the RX1 transmit mode/filter. The sub tick path ran
+                // H1ApplyTxSourceMode(sub mode); without this the TX DSP stayed in the
+                // sub's mode, so in DIGL/DIGU the yellow TX window sat on the opposite
+                // sideband until a mode change re-ran SetTXFilters.
+                H1ApplyTxSourceMode("VFOA tick");
 
                 if (chkVAC2.Checked && chkRX2.Checked)
                 {

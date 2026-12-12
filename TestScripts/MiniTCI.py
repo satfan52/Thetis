@@ -12,7 +12,9 @@ Run:  python3 MiniTCI.py
 """
 
 import asyncio
+import base64
 import collections
+import io
 import json
 import os
 import time
@@ -160,14 +162,189 @@ def _filter_for_mode_width(mode, width_label):
         idx = 4
     return _thetis_filter(mode, idx)
 
+# Thetis panafall background: the skin's picDisplay.png (IK3VIG Special)
+PAN_BG_IMAGE_B64 = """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
+AAAAAElFTkSuQmCC"""
+
 C = {"bg": "#e8eaf0", "panel": "#f5f6f9", "fg": "#1a1f29", "dim": "#5a6474",
      "green": "#1a7f37", "tune": "#b45309", "red": "#c0392b", "grid": "#d0d5dd",
      "pan_bg": "#0a3d4a", "pan_grid": "#0a6a80", "pan_trace": "#c8e0f0",
      "pan_filt_lo": "#ff3030", "pan_filt_hi": "#ffd050"}
 
-CANVAS_W = 900
-PAN_H = 160
-WF_H = 220
+CANVAS_W = 1400
+PAN_H = 240
+WF_H = 140
 
 
 def clamp(v, lo, hi):
@@ -357,11 +534,19 @@ class PanFall(tk.Canvas):
         self.span = 96000.0      # display span in Hz (zoom) - independent of rate
         self.center_hz = 0.0     # display window center (absolute RF)
         self.data_center_hz = 0.0  # frequency the IQ data is centered on (=DDC/VFO)
+        self.cw_shift_hz = 0.0     # grid label shift for CW pitch (Thetis parity)
+        self.sub_cw_shift_hz = 0.0
         self.vfo_hz = 0.0
         self.filt = (100, 2900)
         # Branch H1: sub VFO B cursor (blue) + its filter passband
         self.sub_hz = 0.0       # absolute; 0 = hidden
         self.sub_filt = (150, 2800)
+        self.tx_window_fn = None  # app supplies (tx_hz, filter_low, filter_high)
+        self._bg_rgb = None        # Thetis skin background, built on first draw
+        self.ct_mode = 0           # Thetis ClickTuneMode: 0 off, 1 yellow RX, 2 blue sub
+        self.ct_x = -1             # mouse X of the long click-tune cursor, -1 hidden
+        self.hover_edge = None     # (group, which) filter edge under the mouse
+        self.filter_edges_enabled = False  # no filter handles without a session
         self.y_zero = 0.0        # user offset in dB (Quisk graph_y_zero analogue)
         self.y_scale = 42.0      # dB of graph headroom above the floor
         self.wf_gamma = 1.0      # waterfall intensity (lower = brighter)
@@ -372,6 +557,59 @@ class PanFall(tk.Canvas):
         self._photo = None
         self._col = None
         self._pil = PIL_OK
+
+    def set_ct_cursor(self, mode, x):
+        """Thetis long cursor: yellow (ClickTuneMode.VFOA) or blue (VFOB)."""
+        self.ct_mode = int(mode or 0)
+        try:
+            self.ct_x = int(x)
+        except (TypeError, ValueError):
+            self.ct_x = -1
+        self._draw_ct_crosshair()
+
+    def _draw_filter_edges(self):
+        """Thetis filter edges: thin lines, the hovered/dragged edge brighter."""
+        self.delete("filt_edge")
+        if not self.filter_edges_enabled or not self.center_hz:
+            return
+        edges = []
+        if self.vfo_hz:
+            edges.append(("main", "low", self.vfo_hz + self.filt[0]))
+            edges.append(("main", "high", self.vfo_hz + self.filt[1]))
+        if self.sub_hz:
+            edges.append(("sub", "low", self.sub_hz + self.sub_filt[0]))
+            edges.append(("sub", "high", self.sub_hz + self.sub_filt[1]))
+        for group, which, freq in edges:
+            x = self.f2x(freq)
+            if -1 <= x <= CANVAS_W + 1:
+                hot = self.hover_edge == (group, which)
+                self.create_line(x, 0, x, PAN_H,
+                                 fill="#ffffff" if hot else "#909090",
+                                 width=2 if hot else 1,
+                                 tags=("filt_edge",))
+
+    def _draw_ct_crosshair(self):
+        self.delete("ct_cross")
+        if self.ct_mode and 0 <= self.ct_x <= CANVAS_W:
+            colour = "#ffff00" if self.ct_mode == 1 else "#0000ff"
+            self.create_line(self.ct_x, 0, self.ct_x, PAN_H + WF_H,
+                             fill=colour, width=1, tags=("ct_cross",))
+
+    def _background_rgb(self):
+        """Thetis panadapter background: the skin's picDisplay.png, stretched to
+        the display (chkMaintainBackgroundAspectRatio is off in the station)."""
+        bg = self._bg_rgb
+        if bg is None:
+            try:
+                raw = base64.b64decode(PAN_BG_IMAGE_B64)
+                img = Image.open(io.BytesIO(raw)).convert("RGB")
+                img = img.resize((CANVAS_W, PAN_H), Image.LANCZOS)
+                bg = np.asarray(img, dtype=np.uint8).copy()
+            except Exception:
+                bg = np.zeros((PAN_H, CANVAS_W, 3), dtype=np.uint8)
+                bg[:] = (2, 30, 48)
+            self._bg_rgb = bg
+        return bg
 
     def f2x(self, f):
         return (f - self.center_hz) / self.span * CANVAS_W + CANVAS_W / 2
@@ -486,7 +724,9 @@ class PanFall(tk.Canvas):
         # wnorm: 0 at noise floor, 1.0 at ~+48 dB above floor. Quisk palette:
         # 0=black, 0.14=blue-purple, 0.29=purple, 0.43=magenta-pink,
         # 0.57=orange, 0.71=light green, 0.86=yellow, 1.0=white
-        wnorm = np.clip((col - self._floor) / getattr(self, "_wfrange", 30.0), 0, 1)
+        # Thetis waterfall AGC: the noise floor is the low threshold, the palette
+        # spans a fixed 40 dB above it (station: low -120, high -80 dBm).
+        wnorm = np.clip((col - self._floor) / 40.0, 0.0, 1.0)
         wnorm = np.power(wnorm, getattr(self, "wf_gamma", 1.0))   # intensity slider
         self._norm_lo, self._norm_hi = lo, hi
 
@@ -502,27 +742,34 @@ class PanFall(tk.Canvas):
     def _build_cmap(cls):
         if cls._CMAP_CACHE is not None:
             return cls._CMAP_CACHE
-        # Authentic Quisk default waterfallPalette (8 stops)
-        stops = [
-            (0.00, (0, 0, 0)),
-            (36/255, (85, 0, 255)),
-            (73/255, (153, 0, 255)),
-            (109/255, (255, 0, 128)),
-            (146/255, (255, 119, 0)),
-            (182/255, (85, 255, 100)),
-            (219/255, (255, 255, 0)),
-            (1.00, (255, 255, 255)),
-        ]
+        # Thetis 'Enhanced' waterfall palette (display.cs, ColorScheme.enhanced):
+        # background -> blue -> blue-green -> green -> red-green -> red ->
+        # red-blue -> purple (192,124,255). Reproduced piecewise, exactly.
         lut = np.zeros((256, 3), dtype=np.uint8)
-        for i in range(len(stops) - 1):
-            p0, c0 = stops[i]
-            p1, c1 = stops[i + 1]
-            n0, n1 = int(p0 * 255), int(p1 * 255)
-            if n1 <= n0:
-                continue
-            t = np.linspace(0, 1, max(1, n1 - n0 + 1))[:, None]
-            lut[n0:n1 + 1] = (np.array(c0) * (1 - t) + np.array(c1) * t)
-        lut = np.clip(lut, 0, 255).astype(np.uint8)
+        for i in range(256):
+            p = i / 255.0
+            if p < 2.0 / 9.0:                       # black -> blue
+                lp = p / (2.0 / 9.0)
+                c = (0.0, 0.0, lp * 255.0)
+            elif p < 3.0 / 9.0:                     # blue -> blue-green
+                lp = (p - 2.0 / 9.0) / (1.0 / 9.0)
+                c = (0.0, lp * 255.0, 255.0)
+            elif p < 4.0 / 9.0:                     # blue-green -> green
+                lp = (p - 3.0 / 9.0) / (1.0 / 9.0)
+                c = (0.0, 255.0, (1.0 - lp) * 255.0)
+            elif p < 5.0 / 9.0:                     # green -> red-green
+                lp = (p - 4.0 / 9.0) / (1.0 / 9.0)
+                c = (lp * 255.0, 255.0, 0.0)
+            elif p < 7.0 / 9.0:                     # red-green -> red
+                lp = (p - 5.0 / 9.0) / (2.0 / 9.0)
+                c = (255.0, (1.0 - lp) * 255.0, 0.0)
+            elif p < 8.0 / 9.0:                     # red -> red-blue
+                lp = (p - 7.0 / 9.0) / (1.0 / 9.0)
+                c = (255.0, 0.0, lp * 255.0)
+            else:                                   # red-blue -> purple
+                lp = (p - 8.0 / 9.0) / (1.0 / 9.0)
+                c = ((0.75 + 0.25 * (1.0 - lp)) * 255.0, lp * 255.0 * 0.5, 255.0)
+            lut[i] = np.clip(c, 0, 255).astype(np.uint8)
         cls._CMAP_CACHE = lut
         return lut
 
@@ -537,55 +784,68 @@ class PanFall(tk.Canvas):
         col = getattr(self, "_col", None)
         if col is None:
             return
-        pan = np.zeros((PAN_H, CANVAS_W, 3), dtype=np.uint8)
-        # Quisk-style lemonchiffon background
-        pan[:] = (255, 250, 205)
+        pan = self._background_rgb().copy()
         lo = getattr(self, "_norm_lo", self.DB_BOT)
         hi = getattr(self, "_norm_hi", self.DB_TOP)
         ys = (PAN_H - 1 - np.clip(
             (col - lo) / max(1e-6, hi - lo) * (PAN_H - 1),
             0, PAN_H - 1)).astype(np.int32)
-        # horizontal gray grid lines every 10 dB (Quisk color_gl = grey)
-        # grid computed from current dB scale
-        lo_d, hi_d = lo, hi
-        step = 10.0
-        first = np.ceil(lo_d / step) * step
-        f = first
-        while f < hi_d:
-            gy = int(PAN_H - 1 - (f - lo_d) / max(1e-6, hi_d - lo_d) * (PAN_H - 1))
-            if 0 <= gy < PAN_H:
-                pan[gy, :] = (190, 190, 190)
-            f += step
-        # dark green connected trace (Quisk color_graphline #005500)
-        trace = np.array([0, 85, 0], dtype=np.uint8)
         xs_all = np.arange(CANVAS_W)
-        for dy in (-1, 0):
-            yy = np.clip(ys + dy, 0, PAN_H - 1)
-            pan[yy, xs_all] = trace
-        for x in range(1, CANVAS_W):
-            y0, y1 = int(ys[x - 1]), int(ys[x])
-            if abs(y1 - y0) > 1:
-                if y0 > y1:
-                    y0, y1 = y1, y0
-                yy = np.arange(y0 + 1, y1)
-                if len(yy):
-                    pan[np.clip(yy, 0, PAN_H - 1), x] = trace
 
-        # Branch H1: passband tints alpha-blended AFTER the trace so the signal
-        # stays visible through the color (translucent).
+        # Thetis grid: faint white vertical lines (minor/major) and 10 dB
+        # horizontals. Grid colour is white with a low alpha in the display.
+        def _line_rgb(a):
+            return (255.0 * a)
+        if self.center_hz:
+            px_per_hz = CANVAS_W / max(1.0, self.span)
+            cand = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
+            lstep = next((c for c in cand if c * px_per_hz >= 60), 100000)
+            tick = max(1, lstep // 5)
+            f0 = self.center_hz - self.span / 2
+            f1 = self.center_hz + self.span / 2
+            tt = int(np.floor(f0 / tick)) * tick
+            while tt <= f1:
+                x = int(round(self.f2x(tt)))
+                if 0 <= x < CANVAS_W:
+                    a = 0.16 if tt % lstep == 0 else 0.055
+                    pan[:, x] = (pan[:, x].astype(np.float32) * (1.0 - a)
+                                 + _line_rgb(a)).astype(np.uint8)
+                tt += tick
+        f = np.ceil(lo / 10.0) * 10.0
+        while f < hi:
+            gy = int(PAN_H - 1 - (f - lo) / max(1e-6, hi - lo) * (PAN_H - 1))
+            if 0 <= gy < PAN_H:
+                pan[gy, :] = (pan[gy, :].astype(np.float32) * 0.94
+                              + _line_rgb(0.06)).astype(np.uint8)
+            f += 10.0
+
+        # Thetis passband fills: RX filter translucent white, SUB filter blue.
         def _tint(x1c, x2c, rgb, alpha):
+            x1c = max(0, int(x1c))
+            x2c = min(CANVAS_W, int(x2c))
             if x2c > x1c:
                 region = pan[:, x1c:x2c].astype(np.float32)
-                col = np.array(rgb, dtype=np.float32)
-                pan[:, x1c:x2c] = (region * (1.0 - alpha) + col * alpha).astype(np.uint8)
+                colr = np.array(rgb, dtype=np.float32)
+                pan[:, x1c:x2c] = (region * (1.0 - alpha)
+                                   + colr * alpha).astype(np.uint8)
         if self.center_hz and self.sub_hz:
-            sx1 = self.f2x(self.sub_hz + self.sub_filt[0])
-            sx2 = self.f2x(self.sub_hz + self.sub_filt[1])
-            _tint(max(0, int(sx1)), min(CANVAS_W, int(sx2)), (172, 206, 240), 0.35)
+            _tint(self.f2x(self.sub_hz + self.sub_filt[0]),
+                  self.f2x(self.sub_hz + self.sub_filt[1]),
+                  (0, 0, 255), 0.25)
         if self.center_hz and self.vfo_hz:
-            fx1 = self.f2x(self.vfo_hz + self.filt[0])
-            fx2 = self.f2x(self.vfo_hz + self.filt[1])
-            _tint(max(0, int(fx1)), min(CANVAS_W, int(fx2)), (205, 201, 165), 0.35)
+            _tint(self.f2x(self.vfo_hz + self.filt[0]),
+                  self.f2x(self.vfo_hz + self.filt[1]),
+                  (255, 255, 255), 0.22)
+
+        # Thetis data: translucent blue fill from the bottom up to the white
+        # data line (data fill ARGB 128,0,0,255; data line white).
+        fill_rgb = np.array((0, 0, 255), dtype=np.float32)
+        fill_a = 128.0 / 255.0
+        below = np.arange(PAN_H, dtype=np.int32)[:, None] >= ys[None, :]
+        pan[below] = (pan[below].astype(np.float32) * (1.0 - fill_a)
+                      + fill_rgb * fill_a).astype(np.uint8)
+        yy = np.clip(ys, 0, PAN_H - 1)
+        pan[yy, xs_all] = (255, 255, 255)
 
         # finished composite (pan + waterfall); UI thread blits it
         self._ready = np.vstack([pan, self._wf_img])
@@ -600,98 +860,103 @@ class PanFall(tk.Canvas):
         if self._pil:
             self._photo = ImageTk.PhotoImage(Image.fromarray(arr))
             self.create_image(0, 0, image=self._photo, anchor="nw")
-        # thin dark-green vector trace on top for crispness (Quisk color_graphline)
-        ys = getattr(self, "_ready_ys", None)
-        if ys is not None:
-            pts = []
-            for x in range(0, CANVAS_W):
-                pts += [x, ys[x]]
-            self.create_line(pts, fill="#005500", width=1,
-                             smooth=True, splinesteps=8)
         self._draw_overlays()
 
     def _draw_overlays(self):
-        """Quisk-style overlays: black dB labels on cream, shared X axis strip
-        between graph and waterfall, red tuning line through both panes."""
+        """Thetis-style overlays: gold frequency labels top and bottom, gold dB
+        labels on the left, dark axis strip, yellow TX crosshairs, red zero/tuning
+        line and LightSkyBlue sub line."""
         lo = getattr(self, "_norm_lo", self.DB_BOT)
         hi = getattr(self, "_norm_hi", self.DB_TOP)
-        # dB labels at the 10 dB grid lines, black text (Quisk color_graphticks)
+        label_colour = "#b8b800"
+        # dB labels at the 10 dB grid lines (Thetis grid_text colour, dimmed)
         step = 10.0
         f = np.ceil(lo / step) * step
         while f < hi:
             gy = int(PAN_H - 1 - (f - lo) / max(1e-6, hi - lo) * (PAN_H - 1))
             if 14 <= gy <= PAN_H - 6:
-                self.create_text(4, gy - 7, anchor="nw", text=f"{f:.0f}",
-                                 fill="#000000", font=("Segoe UI", 8))
+                self.create_text(3, gy - 7, anchor="nw", text=f"{f:.0f}",
+                                 fill=label_colour, font=("Segoe UI", 7))
             f += step
-        # ---- shared X axis strip between graph and waterfall (Quisk layout) ----
+        # ---- X axis strip between graph and waterfall (dark, gold text) ----
         axis_y = PAN_H
         self.create_rectangle(0, axis_y, CANVAS_W, axis_y + 18,
-                              fill=("#%02x%02x%02x" % ((255, 250, 205))),
-                              outline="")
+                              fill="#021a28", outline="")
         self.create_line(0, axis_y, CANVAS_W, axis_y, fill="#000000")
         self.create_line(0, axis_y + 18, CANVAS_W, axis_y + 18, fill="#000000")
-        # ticks: choose a label step so labels are >= 50 px apart (1-2-5 series)
         px_per_hz = CANVAS_W / max(1.0, self.span)
         cand = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
         lstep = next((c for c in cand if c * px_per_hz >= 60), 100000)
         if self.center_hz:
             f0 = self.center_hz - self.span / 2
             f1 = self.center_hz + self.span / 2
-            tick = lstep // 5
+            tick = max(1, lstep // 5)
             start = int(np.floor(f0 / tick)) * tick
-            t = start
-            while t <= f1:
-                x = self.f2x(t)
+            tt = start
+            while tt <= f1:
+                x = self.f2x(tt)
                 if 0 <= x <= CANVAS_W:
-                    major = (t % lstep == 0)
-                    mid = (not major and t % (lstep // 2) == 0)
+                    major = (tt % lstep == 0)
+                    mid = (not major and tt % (lstep // 2) == 0)
                     ln = 8 if major else (5 if mid else 3)
                     self.create_line(x, axis_y + 18 - ln, x, axis_y + 18,
-                                     fill="#000000")
+                                     fill=label_colour)
                     if major and 12 <= x <= CANVAS_W - 12:
-                        khz = int(round(t / 1000))
-                        self.create_text(x, axis_y + 2, text=str(khz),
-                                         fill="#000000",
+                        # Thetis shifts the displayed scale by CWPitch in CW
+                        # modes (getCWSideToneShift), so the signal you hear is
+                        # labelled at the dial frequency. Below 1 kHz tick
+                        # spacing, print decimals instead of rounding every
+                        # tick to the same whole kHz.
+                        label_hz = tt + self.cw_shift_hz
+                        if lstep >= 1000:
+                            lab = str(int(round(label_hz / 1000.0)))
+                        else:
+                            lab = f"{label_hz / 1000.0:.3f}"
+                        self.create_text(x, axis_y + 2, text=lab,
+                                         fill=label_colour,
                                          font=("Segoe UI", 8))
-                t += tick
-            # thick center tick marking the exact center frequency
+                        # Thetis repeats the scale at the top of the spectrum
+                        self.create_text(x, 2, text=lab,
+                                         fill=label_colour,
+                                         font=("Segoe UI", 8), anchor="n")
+                tt += tick
             cx = self.f2x(self.center_hz)
             if 0 <= cx <= CANVAS_W:
                 self.create_line(cx, axis_y, cx, axis_y + 12,
-                                 fill="#000000", width=3)
-        # ---- Branch H1: Thetis-style passband edges (red left / yellow right) ----
-        if self.center_hz and self.vfo_hz:
-            ex1 = self.f2x(self.vfo_hz + self.filt[0])
-            ex2 = self.f2x(self.vfo_hz + self.filt[1])
-            if 0 <= ex1 <= CANVAS_W:
-                self.create_line(ex1, 0, ex1, PAN_H, fill="#ff3030", width=2)
-            if 0 <= ex2 <= CANVAS_W:
-                self.create_line(ex2, 0, ex2, PAN_H, fill="#ffd050", width=2)
-        if self.center_hz and self.sub_hz:
-            ex1 = self.f2x(self.sub_hz + self.sub_filt[0])
-            ex2 = self.f2x(self.sub_hz + self.sub_filt[1])
-            if 0 <= ex1 <= CANVAS_W:
-                self.create_line(ex1, 0, ex1, PAN_H, fill="#3366ff", width=2)
-            if 0 <= ex2 <= CANVAS_W:
-                self.create_line(ex2, 0, ex2, PAN_H, fill="#77bbff", width=2)
-        # ---- tuning line: Quisk color_txline red, full height both panes ----
+                                 fill=label_colour, width=3)
+        # ---- TX window: two yellow crosshairs (Thetis TX filter lines) ----
         if self.center_hz:
-            # Branch H1: sub VFO B tuning line (blue) drawn UNDER the red line
+            try:
+                tx = self.tx_window_fn() if self.tx_window_fn else None
+            except Exception:
+                tx = None
+            if tx:
+                tx_hz, tx_lo, tx_hi = tx
+                for edge in (tx_hz + tx_lo, tx_hz + tx_hi):
+                    x = self.f2x(edge)
+                    if 0 <= x <= CANVAS_W:
+                        self.create_line(x, 0, x, PAN_H, fill="#ffff00", width=2)
+        # ---- zero/tuning lines: red main, LightSkyBlue sub ----
+        if self.center_hz:
             if self.sub_hz:
                 xs = self.f2x(self.sub_hz)
                 if 0 <= xs <= CANVAS_W:
                     self.create_line(xs, 0, xs, PAN_H + WF_H,
-                                     fill="#0066ff", width=1)
-                    self.create_line(xs, PAN_H + 18, xs, PAN_H + WF_H,
-                                     fill="#4488ff", width=1)
+                                     fill="#87cefa", width=2)
+            # The red line is the VFO/dial crosshair, NOT the CW pitch/zero
+            # point: in CWL the passband is below the dial, in CWU above it, so
+            # the dial line sits OUTSIDE the CW filter window (Thetis normal
+            # window parity). The shifted grid still labels the heard signal at
+            # the dial frequency.
             x = self.f2x(self.vfo_hz)
             if 0 <= x <= CANVAS_W:
                 self.create_line(x, 0, x, PAN_H + WF_H,
                                  fill="#ff0000", width=1)
-                # waterfall section drawn brighter for XOR-like visibility
                 self.create_line(x, PAN_H + 18, x, PAN_H + WF_H,
                                  fill="#ff4040", width=1)
+        # ---- Thetis filter edges + click-tune long cursor ----
+        self._draw_filter_edges()
+        self._draw_ct_crosshair()
 
 
 # ================================================================ app
@@ -862,6 +1127,11 @@ class MiniTCI(tk.Tk):
         self._sub_awaiting_read = False   # a vfoasub: read is in flight
         self.split = False
         self.tx_vfo = "A"                # which VFO the TX checkbox shows
+        self.rx_noise = {"nr": False, "anf": False, "nb": False, "bin": False}
+        self.sub_noise = {"nr": False, "anf": False, "snb": False, "bin": False}
+        self.rx_nr_mode = 0          # 0 off, 1..4 = NR1..NR4 (Thetis cycle)
+        self.sub_nr_mode = 0
+        self.noise_btns = {}
         self.audio_sel = "main"          # main | sub | both
         self._agc_busy = False            # H1: guard against echo loops
         self._agc_gain_busy = False
@@ -900,6 +1170,14 @@ class MiniTCI(tk.Tk):
         self.mic_rate = None           # rate the mic device really opened at
         self.tx_pos = 0
         self._iq_acc_bytes = bytearray()
+        self._iq_new_bytes = 0
+        self._iq_fft_samples = 8192     # adaptive: 8192 .. 131072
+        self._iq_hop_samples = 4096     # new samples between FFT updates
+        self._span_pct = 100.0          # 0 = minimum span, 100 = full rate
+        self._pan_offset_hz = 0.0       # display centre offset from the DDC centre
+        self._tci_dds_raw_hz = 0.0      # last dds value as sent over TCI
+        self._tci_dds_actual_hz = 0.0   # physical DDC centre after CW-pitch removal
+        self.tx_filter_raw = (100.0, 2900.0)  # TCI sends abs(low), abs(high)
 
         self.audio_blocks = collections.deque()
         self.audio_pos = 0
@@ -915,10 +1193,19 @@ class MiniTCI(tk.Tk):
         # size the window exactly to the widgets (no dead space)
         self.update_idletasks()
         self.geometry("")
+        self._audio_reopen_requested = False
+        self._audio_wd_last = 0.0
+        self._last_audio_write_ok = 0.0
+        self._audio_open_attempt = 0.0
+        self._audio_reopen_log_at = 0.0
+        self._spawned_server_pid = None
+        self._server_starting = False
+        self._server_ui_last = 0.0
         self._load_settings()
         self._open_output()
         self.after(50, self._poll_safe)
         self._bind_settings_autosave()
+        self.protocol("WM_DELETE_WINDOW", self._on_app_close)
 
     # ---------------- settings persistence ----------------
     SETTINGS_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
@@ -946,7 +1233,8 @@ class MiniTCI(tk.Tk):
             "agc_gain": self.agc_gain_var.get(),
             "y_zero": self.yzero_var.get(),
             "y_scale": self.yscale_var.get(),
-            "zoom": self.zoom_var.get(),
+            "span_pct": getattr(self, "_span_pct", 100.0),
+            "pan_offset": getattr(self, "_pan_offset_hz", 0.0),
             "wf_gain": self.wf_gain_var.get(),
             "ctun": self.ctun_var.get(),
             "txdsp": {k: int(round(float(v["var"].get()))) for k, v in self.txdsp.items()},
@@ -1004,10 +1292,16 @@ class MiniTCI(tk.Tk):
                     var.set(val)
             for key, var in (("volume", self.vol_var),
                              ("agc_gain", self.agc_gain_var), ("y_zero", self.yzero_var),
-                             ("y_scale", self.yscale_var), ("zoom", self.zoom_var),
+                             ("y_scale", self.yscale_var), ("span_pct", self.span_var),
                              ("wf_gain", self.wf_gain_var)):
                 if s.get(key) is not None:
                     var.set(float(s[key]))
+            if s.get("span_pct") is not None:
+                self._span_pct = float(s["span_pct"])
+            if s.get("pan_offset") is not None:
+                self._pan_offset_hz = float(s["pan_offset"])
+            # span/pan are applied once the server publishes its IQ rate, so the
+            # saved absolute pan offset is not clamped against a fallback rate
             # agc_auto checkbox removed (AGC state = mode dropdown)
             if s.get("ctun") is not None:
                 self.ctun_var.set(bool(s["ctun"]))
@@ -1087,6 +1381,7 @@ class MiniTCI(tk.Tk):
                 except (tk.TclError, AttributeError):
                     pass
             self._band_stacks = s.get("band_stacks") or {}
+            self._sanitize_band_stacks()      # heal stacks poisoned by old builds
             self._scenes = s.get("scenes") or {}
             self._scenes_loaded = True
             for idx in range(4):
@@ -1152,8 +1447,10 @@ class MiniTCI(tk.Tk):
                  self.yzero_var, -40, 40, None, None, None),
                 (self.yscale_scale if hasattr(self, "yscale_scale") else None,
                  self.yscale_var, 20, 90, None, None, None),
-                (self.zoom_scale if hasattr(self, "zoom_scale") else None,
-                 self.zoom_var, 0, 100, None, None, None),
+                (self.span_scale if hasattr(self, "span_scale") else None,
+                 self.span_var, 0, 100, None, None, None),
+                (self.pan_scale if hasattr(self, "pan_scale") else None,
+                 self.pan_view_var, 0, 100, None, None, None),
                 (self.wf_scale if hasattr(self, "wf_scale") else None,
                  self.wf_gain_var, 0, 100, None, None, None)):
             if scale is not None:
@@ -1236,9 +1533,19 @@ class MiniTCI(tk.Tk):
         g1 = self._row(self.sec_general)
         ttk.Label(g1, text="Receiver:").pack(side="left")
         self.rx_var = tk.StringVar(value="50001 (full TCI)")
+
+        # H2: 50002 is NOT the console's RX2. It is a headless front-end with its
+        # own state that happens to share RX2's DDC/WDSP channel; the console's own
+        # RX2 is reached through 50001 TRX 1. Say so in the label.
+        def _port_label(p):
+            if p == 50001:
+                return "50001 (full TCI)"
+            if p == 50002:
+                return "50002 (RX2 headless)"
+            return f"{p} (RX{p - 50000})"
+
         ttk.Combobox(g1, textvariable=self.rx_var, width=15, state="readonly",
-                     values=[f"{p} (full TCI)" if p == 50001 else f"{p} (RX{p - 50000})"
-                             for p in range(PORT_MIN, PORT_MAX + 1)]
+                     values=[_port_label(p) for p in range(PORT_MIN, PORT_MAX + 1)]
                      ).pack(side="left", padx=(4, 8))
         # TCI TRX selector: 50001 carries two audio streams (TRX 0 = RX1 / VFO A,
         # TRX 1 = RX2 / VFO B). Ports 50002-50008 carry one receiver, always TRX 0.
@@ -1260,6 +1567,18 @@ class MiniTCI(tk.Tk):
         self.rx_var.trace_add("write", self._port_changed)
         self.conn_btn = ttk.Button(g1, text="Connect", width=11, command=self.toggle_conn)
         self.conn_btn.pack(side="left")
+        # H2: the TCI server lifecycle is its OWN control. Connect/Disconnect only
+        # own the websocket, so switching receiver ports does not restart the
+        # radio - start the server once, then move between slices freely.
+        self.server_start_btn = ttk.Button(g1, text="Start server", width=12,
+                                           command=self._start_server_clicked)
+        self.server_start_btn.pack(side="left", padx=(10, 0))
+        self.server_stop_btn = ttk.Button(g1, text="Stop server", width=12,
+                                          command=self._stop_server_clicked)
+        self.server_stop_btn.pack(side="left", padx=(4, 0))
+        self.server_lbl = tk.Label(g1, text="server: ?", bg=C["panel"],
+                                   fg=C["dim"], font=("Segoe UI", 9))
+        self.server_lbl.pack(side="left", padx=(8, 0))
         ttk.Label(g1, text="Audio:", padding=(20, 0, 2, 0)).pack(side="left")
         self.audiosel_var = tk.StringVar(value="Main")
         ttk.Combobox(g1, textvariable=self.audiosel_var, width=6, state="readonly",
@@ -1326,6 +1645,9 @@ class MiniTCI(tk.Tk):
                                         expand=True)
         self.pan = PanFall(self.sec_display)
         self.pan.pack(fill="both", expand=True, padx=10, pady=4)
+        self.pan.tx_window_fn = self._tx_window
+        self._ct_mode = 0          # Thetis ClickTuneMode: 0 off, 1 yellow, 2 blue
+        self._ct_press = False
         self.pan.bind("<Button-1>", self._pan_click)
         self.pan.bind("<B1-Motion>", self._pan_drag)
         self.pan.bind("<ButtonRelease-1>", self._pan_release)
@@ -1334,6 +1656,7 @@ class MiniTCI(tk.Tk):
         self.pan.bind("<Button-4>", self._pan_wheel)   # linux wheel up
         self.pan.bind("<Button-5>", self._pan_wheel)   # linux wheel down
         self.pan.bind("<Motion>", self._pan_motion)
+        self.pan.bind("<Leave>", self._pan_leave)
         self.pan.bind("<Double-Button-1>", self._pan_double)   # Branch H1/B7 peak-tune
         dz = self._row(self.sec_display, top=4)
         ttk.Label(dz, text="Y zero:").pack(side="left")
@@ -1346,18 +1669,31 @@ class MiniTCI(tk.Tk):
         self.yscale_scale = ttk.Scale(dz, from_=20, to=90, variable=self.yscale_var,
                                       length=150, command=self._yscale_changed)
         self.yscale_scale.pack(side="left", padx=4)
-        ttk.Label(dz, text="Zoom:", padding=(16, 0, 0, 0)).pack(side="left")
-        self.zoom_var = tk.DoubleVar(value=0)
-        self.zoom_scale = ttk.Scale(dz, from_=0, to=100, variable=self.zoom_var,
-                                    length=150, command=self._zoom_changed)
-        self.zoom_scale.pack(side="left", padx=4)
-        self.zoom_lbl = ttk.Label(dz, text="96 kHz")
-        self.zoom_lbl.pack(side="left", padx=6)
         ttk.Label(dz, text="WF intensity:", padding=(16, 0, 0, 0)).pack(side="left")
         self.wf_gain_var = tk.DoubleVar(value=50)
         self.wf_scale = ttk.Scale(dz, from_=0, to=100, variable=self.wf_gain_var,
                                   length=150, command=self._wf_gain_changed)
         self.wf_scale.pack(side="left", padx=4)
+
+        # Thetis-style display window controls: Span (zoom), Pan (horizontal
+        # shift inside the DDC band) and Center (re-centre on the RXn VFO).
+        dz2 = self._row(self.sec_display, top=3)
+        ttk.Label(dz2, text="Span:").pack(side="left", padx=(2, 2))
+        self.span_var = tk.DoubleVar(value=100)
+        self.span_scale = ttk.Scale(dz2, from_=0, to=100, variable=self.span_var,
+                                    length=260, command=self._span_changed)
+        self.span_scale.pack(side="left", padx=2)
+        self.span_lbl = ttk.Label(dz2, text="192 kHz", width=10)
+        self.span_lbl.pack(side="left", padx=(4, 12))
+        ttk.Label(dz2, text="Pan:").pack(side="left", padx=(2, 2))
+        self.pan_view_var = tk.DoubleVar(value=50)
+        self.pan_scale = ttk.Scale(dz2, from_=0, to=100, variable=self.pan_view_var,
+                                   length=200, command=self._pan_view_changed)
+        self.pan_scale.pack(side="left", padx=2)
+        self.pan_view_lbl = ttk.Label(dz2, text="centre", width=9)
+        self.pan_view_lbl.pack(side="left", padx=(4, 6))
+        ttk.Button(dz2, text="Center", width=8,
+                   command=self._pan_center).pack(side="left", padx=(2, 0))
         self._row(self.sec_display, top=2)          # breathing space only
 
         # ---------------- two columns: receivers left, transmit right -------
@@ -1438,6 +1774,19 @@ class MiniTCI(tk.Tk):
         self.sm = Smeter(self.secA_row3, label="RX1")
         self.sm.pack(side="left", padx=(2, 0))
 
+        a_noise = self._row(self.sec_vfoa, top=3)
+        tk.Label(a_noise, text="Noise:", bg=C["panel"], fg=C["fg"], width=6,
+                 anchor="w", font=("Segoe UI", 9, "bold")).pack(side="left",
+                                                                 padx=(2, 4))
+        for key, label in (("nr", "NR"), ("anf", "ANF"),
+                           ("nb", "NB"), ("bin", "BIN")):
+            b = tk.Button(a_noise, text=label, width=5, relief="groove", bd=1,
+                          bg=C["panel"], fg=C["fg"], activebackground="#cfe0f5",
+                          font=("Segoe UI", 9, "bold"),
+                          command=lambda k=key: self._noise_toggle("rx", k))
+            b.pack(side="left", padx=2)
+            self.noise_btns[("rx", key)] = b
+
         # ======================= 4 SubVFOA =======================
         # Same presentation as VFO A and its OWN DSP chain: its own mode, filter
         # and AGC. Constraint: it runs inside VFO A's slice, one DDC.
@@ -1516,6 +1865,20 @@ class MiniTCI(tk.Tk):
         # the sub has its own DSP channel and therefore its own signal reading
         self.sub_sm = Smeter(b3, label="SubRX1")
         self.sub_sm.pack(side="left", padx=(2, 0))
+
+        b_noise = self._row(self.sec_sub, top=3)
+        tk.Label(b_noise, text="Noise:", bg=C["panel"], fg=C["fg"], width=6,
+                 anchor="w", font=("Segoe UI", 9, "bold")).pack(side="left",
+                                                                 padx=(2, 4))
+        for key, label in (("nr", "NR"), ("anf", "ANF"),
+                           ("snb", "NB"), ("bin", "BIN")):
+            b = tk.Button(b_noise, text=label, width=5, relief="groove", bd=1,
+                          bg=C["panel"], fg=C["fg"], activebackground="#cfe0f5",
+                          font=("Segoe UI", 9, "bold"),
+                          command=lambda k=key: self._noise_toggle("sub", k))
+            b.pack(side="left", padx=2)
+            self.noise_btns[("sub", key)] = b
+        self._refresh_noise_buttons()
 
         # ========================== 5 TX ==========================
         # Everything that only matters while transmitting.
@@ -1610,7 +1973,7 @@ class MiniTCI(tk.Tk):
                  font=("Segoe UI", 9, "bold")).pack(side="left", padx=(2, 2))
         self.split_btn = ttk.Button(tsp, text="off", width=5, command=self._split_toggle)
         self.split_btn.pack(side="left")
-        self.tx_src_lbl = tk.Label(tsp, text="TX on SubRX1", bg=C["panel"],
+        self.tx_src_lbl = tk.Label(tsp, text="TX on RX1", bg=C["panel"],
                                    fg=C["dim"], font=("Segoe UI", 9))
         self.tx_src_lbl.pack(side="left", padx=(10, 0))
 
@@ -1649,20 +2012,28 @@ class MiniTCI(tk.Tk):
         self.log.pack(fill="x", padx=6, pady=(2, 6))
     # ---------------- audio out ----------------
     def _open_output(self):
+        self._audio_open_attempt = time.time()
         try:
             dev = self._find_dev(self._out_devs, self.out_dev_var.get()) \
                 if hasattr(self, "out_dev_var") else None
+            self._out_dev_index = dev          # pump-thread restarts use this
             kwargs = dict(samplerate=OUT_RATE, channels=2, dtype="float32",
                           blocksize=1024)
             if dev is not None:
                 kwargs["device"] = dev
             self.out_stream = sd.OutputStream(**kwargs)
             self.out_stream.start()
+            self._audio_stream_opened_at = time.time()
+            self._last_audio_write_ok = time.time()
             if not getattr(self, "_pump_started", False):
                 self._pump_started = True
                 threading.Thread(target=self._audio_pump, daemon=True).start()
+            self._audio_pump_error = None
             name = "default" if dev is None else self.out_dev_var.get()
-            self.logprint(f"output device: {name}")
+            try:
+                self.logprint(f"output device: {name}")
+            except Exception:
+                pass                        # never lose a working stream over a log line
         except Exception as e:
             self.out_stream = None
             self.logprint(f"audio out error: {e}")
@@ -1685,6 +2056,73 @@ class MiniTCI(tk.Tk):
             self.out_stream = None
         self._open_output()
 
+    def _open_output_from_pump(self):
+        """Open a fresh output stream on the audio pump thread. NO Tk calls here:
+        the Tk main loop is not running in this thread (logprint/variable access
+        raise 'main thread is not in main loop' and would fail every rebuild)."""
+        try:
+            kwargs = dict(samplerate=OUT_RATE, channels=2, dtype="float32",
+                          blocksize=1024)
+            dev = getattr(self, "_out_dev_index", None)
+            if dev is not None:
+                kwargs["device"] = dev
+            st = sd.OutputStream(**kwargs)
+            st.start()
+            self.out_stream = st
+            self._audio_stream_opened_at = time.time()
+            self._last_audio_write_ok = time.time()
+            self._audio_pump_error = None
+        except Exception as e:
+            self.out_stream = None
+            self._audio_pump_error = str(e)
+
+    def _audio_stream_restart(self):
+        """Pump-thread side of a rebuild: close/open on the same thread that
+        writes, so a stalled output is never swapped under a live write()."""
+        st = self.out_stream
+        if st is not None:
+            try:
+                st.stop()
+            except Exception:
+                pass
+            try:
+                st.close()
+            except Exception:
+                pass
+            self.out_stream = None
+        self._open_output_from_pump()
+
+    _AUDIO_WATCHDOG_S = 2.0
+
+    def _audio_watchdog(self):
+        """H2 audio fix: a stream opened before the console came up can be killed
+        silently when Thetis takes/reconfigures the audio endpoint - PortAudio
+        raises nothing, the WASAPI session just stops. While connected, notice a
+        stalled stream and rebuild it on the pump thread."""
+        if not self.connected:
+            return
+        now = time.time()
+        if now - getattr(self, "_audio_wd_last", 0.0) < self._AUDIO_WATCHDOG_S:
+            return
+        self._audio_wd_last = now
+        st = self.out_stream
+        try:
+            active = bool(getattr(st, "active", False))
+        except Exception:
+            active = True
+        last_ok = getattr(self, "_last_audio_write_ok", 0.0)
+        stalled = (st is None or not active
+                   or (last_ok and now - last_ok > 3.0))
+        if not stalled:
+            return
+        if now - getattr(self, "_audio_open_attempt", 0.0) < 5.0:
+            return                       # a rebuild is already in flight
+        if not getattr(self, "_audio_reopen_requested", False) \
+                and now - getattr(self, "_audio_reopen_log_at", 0.0) > 30.0:
+            self._audio_reopen_log_at = now
+            self.logprint("audio output stalled - reopening the output device")
+        self._audio_reopen_requested = True
+
     def _audio_pump(self):
         """Blocking audio writer on its own thread - immune to Tk/GIL stalls.
         sounddevice blocking write() has its own internal timing; this thread
@@ -1693,6 +2131,10 @@ class MiniTCI(tk.Tk):
         stereo_buf = np.zeros((CHUNK, 2), dtype=np.float32)
         while True:
             try:
+                if getattr(self, "_audio_reopen_requested", False):
+                    self._audio_reopen_requested = False
+                    self._audio_stream_restart()
+                    continue
                 if self.out_stream is None:
                     time.sleep(0.1)
                     continue
@@ -1716,6 +2158,7 @@ class MiniTCI(tk.Tk):
                     stereo = np.zeros((CHUNK, 2), dtype=np.float32)
                     try:
                         self.out_stream.write(stereo)
+                        self._last_audio_write_ok = time.time()
                     except Exception:
                         pass
                     continue
@@ -1742,6 +2185,7 @@ class MiniTCI(tk.Tk):
                 stereo_buf[:, 1] *= self.volume
                 try:
                     self.out_stream.write(stereo_buf)
+                    self._last_audio_write_ok = time.time()
                 except Exception:
                     time.sleep(0.05)
             except Exception:
@@ -1802,27 +2246,36 @@ class MiniTCI(tk.Tk):
             self.audio_pos = 0
 
     def tci_iq(self, data, rate):
-        # Server streams ~750 tiny IQ frames/s; per-frame np.concatenate copies
-        # starve the asyncio loop (GIL) -> ping timeouts -> disconnects. Accumulate
-        # raw bytes instead (O(1) append) and convert once per block.
+        # Server streams ~750 tiny IQ frames/s (256 complex each). Keep a sliding
+        # byte ring and emit one block per adaptive "hop": the FFT window is
+        # chosen from the visible span (8192..131072 complex), the hop keeps the
+        # spectrum updating several times a second. This is the client-side
+        # equivalent of Thetis's high-resolution analyser: zoom reveals the
+        # already-computed fine bins instead of blurring 256-sample packets.
         try:
-            self._iq_acc_bytes.extend(data.tobytes())
-            target = 16384 * 4  # 16384 interleaved values = 8192 complex = 11.7 Hz/bin @ 96k
-            while len(self._iq_acc_bytes) >= target:
-                block = np.frombuffer(bytes(self._iq_acc_bytes[:target]), dtype="<f4")
-                del self._iq_acc_bytes[:target]
+            chunk = data.tobytes()
+            self._iq_acc_bytes.extend(chunk)
+            target = int(getattr(self, "_iq_fft_samples", 8192) or 8192)
+            hop = int(getattr(self, "_iq_hop_samples", 4096) or 4096)
+            target_bytes = target * 8       # interleaved float32 I/Q
+            hop_bytes = hop * 8
+            keep = target_bytes + 2 * hop_bytes
+            if len(self._iq_acc_bytes) > keep:
+                del self._iq_acc_bytes[:len(self._iq_acc_bytes) - keep]
+            self._iq_new_bytes = getattr(self, "_iq_new_bytes", 0) + len(chunk)
+            if len(self._iq_acc_bytes) >= target_bytes and self._iq_new_bytes >= hop_bytes:
+                block = np.frombuffer(
+                    bytes(self._iq_acc_bytes[-target_bytes:]), dtype="<f4")
+                self._iq_new_bytes = 0
+                if len(self._iq_acc_bytes) > target_bytes:
+                    del self._iq_acc_bytes[:-target_bytes]
+                ddc = self.pan.data_center_hz if self.pan.data_center_hz else self.freq_hz
                 try:
-                    # Tag each block with the DDC centre (hardware centre), NOT VFO A.
-                    # Under CTUN A floats inside the DDC (freq_hz != DDC centre), and
-                    # the IQ data is still centred on the DDC - tagging with freq_hz
-                    # shifts the placement by the offset and empties the opposite edge.
-                    ddc = self.pan.data_center_hz if self.pan.data_center_hz else self.freq_hz
                     self._iq_q.put_nowait((block, rate, float(ddc)))
                 except Exception:
                     # UI stalled - drop the OLDEST block so new data keeps flowing
                     try:
                         self._iq_q.get_nowait()
-                        ddc = self.pan.data_center_hz if self.pan.data_center_hz else self.freq_hz
                         self._iq_q.put_nowait((block, rate, float(ddc)))
                     except Exception:
                         pass
@@ -1987,6 +2440,34 @@ class MiniTCI(tk.Tk):
         1 = RX2 (VFO B). Only 50001 TRX 1 can ever be 1."""
         return 1 if (self._trx_idx == 1 and getattr(self, "_is_full_tci", False)) else 0
 
+    def _tx_filter_edges(self, mode=None, raw=None):
+        """Thetis UpdateTXLowHighFilterForMode, from TCI's absolute TX filter.
+        The RX filter must NOT be used here: DIGL/DIGU RX filters are centred on
+        the 2210/1500 Hz click-tune offsets while the TX filter is simply
+        -high..-low / low..high."""
+        mode = self.mode if mode is None else mode
+        lo, hi = raw if raw is not None else self.tx_filter_raw
+        lo, hi = sorted((abs(float(lo)), abs(float(hi))))
+        hi = max(hi, lo + 100.0)
+        if mode in ("LSB", "DIGL", "CWL"):
+            return (-hi, -lo)
+        if mode in ("USB", "DIGU", "CWU", "DSB"):
+            return (lo, hi)
+        if mode in ("AM", "SAM", "FM"):
+            return (-hi, hi)
+        if mode == "DRM":
+            return (7000.0, 17000.0)
+        return (lo, hi)
+
+    def _tx_window(self):
+        """Where the transmitter's passband is on the panafall, for the two yellow
+        crosshairs: the RXn window when SPLIT is off, the SubRXn window when SPLIT
+        is on (the sub frequency is known even while SUB itself is off)."""
+        edges = self._tx_filter_edges()
+        if self.split and self.sub_hz:
+            return (self.sub_hz, edges[0], edges[1])
+        return (self.freq_hz, edges[0], edges[1])
+
     def _rx_number(self):
         """Thetis receiver number for the labels: 50001 TRX 0 = RX1, 50001
         TRX 1 = RX2, and each headless port 5000N serves RXn. While connected it
@@ -2029,7 +2510,8 @@ class MiniTCI(tk.Tk):
         self.sm.set_label(f"RX{n}")
         self.sub_sm.set_label(f"SubRX{n}")
         self.sub_eq_btn.config(text=f"=RX{n}")
-        self.tx_src_lbl.config(text=f"TX on SubRX{n}")
+        self.tx_src_lbl.config(
+            text=("TX on SubRX" if self.split else "TX on RX") + str(n))
 
     def _station_send(self, what):
         """A click on one of the station pills: ask the SERVER to drive the console's
@@ -2165,6 +2647,20 @@ class MiniTCI(tk.Tk):
         self._spawned_server_pid = None
 
 
+    def _spawn_headless_server(self):
+        """Start Thetis.exe -tcionly -autostart; return its pid (None on failure)."""
+        try:
+            import subprocess
+            proc = subprocess.Popen([self.THETIS_EXE, "-tcionly", "-autostart"],
+                                     cwd=os.path.dirname(self.THETIS_EXE),
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                     | getattr(subprocess, "DETACHED_PROCESS", 0))
+            self._spawned_server_pid = proc.pid
+            return proc.pid
+        except Exception as e:
+            self.logprint(f"could not start Thetis: {type(e).__name__}: {e}")
+            return None
+
     def _ensure_server(self):
         """Return True when a TCI server is answering, starting the headless one if
         the console is not running anywhere."""
@@ -2177,15 +2673,7 @@ class MiniTCI(tk.Tk):
                 return False
             self.logprint("no TCI server: starting headless Thetis ("
                           + self.THETIS_EXE + " -tcionly -autostart)")
-            try:
-                import subprocess
-                proc = subprocess.Popen([self.THETIS_EXE, "-tcionly", "-autostart"],
-                                         cwd=os.path.dirname(self.THETIS_EXE),
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                                         | getattr(subprocess, "DETACHED_PROCESS", 0))
-                self._spawned_server_pid = proc.pid
-            except Exception as e:
-                self.logprint(f"could not start Thetis: {type(e).__name__}: {e}")
+            if self._spawn_headless_server() is None:
                 return False
         else:
             self.logprint("Thetis is running but its TCI server is not answering yet - waiting")
@@ -2199,22 +2687,159 @@ class MiniTCI(tk.Tk):
         return False
 
 
+    # ---- H2: explicit server lifecycle (independent of Connect/Disconnect) ----
+    def _start_server_clicked(self):
+        if self._port_open():
+            self.logprint("TCI server is already running")
+            self._update_server_buttons()
+            return
+        if self._thetis_processes() != 0:
+            self.logprint("Thetis is already running - waiting for its TCI server")
+            self._server_starting = True
+            self._server_wait_deadline = time.time() + 60
+            self.after(500, self._server_wait_tick)
+            return
+        self.logprint("starting headless Thetis (" + self.THETIS_EXE
+                      + " -tcionly -autostart)")
+        self._server_starting = True
+        try:
+            self.server_start_btn.state(["disabled"])
+            self.server_stop_btn.state(["!disabled"])
+        except Exception:
+            pass
+        if self._spawn_headless_server() is None:
+            self._server_starting = False
+            self._update_server_buttons()
+            return
+        self._server_wait_deadline = time.time() + 75
+        self.after(750, self._server_wait_tick)
+
+    def _server_wait_tick(self):
+        if self._port_open():
+            self._server_starting = False
+            self.logprint("TCI server is running")
+            self._update_server_buttons()
+            return
+        if time.time() > getattr(self, "_server_wait_deadline", 0):
+            self._server_starting = False
+            self.logprint("TCI server did not come up")
+            self._update_server_buttons()
+            return
+        self.after(750, self._server_wait_tick)
+
+    def _stop_server_clicked(self):
+        pids = self._headless_thetis_pids()
+        if self._spawned_server_pid and self._spawned_server_pid not in pids:
+            pids.append(self._spawned_server_pid)
+        if not pids:
+            if self._port_open():
+                self.logprint("TCI server is a GUI console - not stopping it")
+            else:
+                self.logprint("no TCI server is running")
+            self._update_server_buttons()
+            return
+        if self.client:
+            self._manual_disconnect = True
+            try:
+                self.client.send("__close__")
+            except Exception:
+                pass
+            self.client = None
+            self._set_state("disconnected")
+        try:
+            import subprocess
+            for pid in pids:
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                               capture_output=True, text=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.logprint("headless Thetis stopped (pid %s) - press Start server to bring it back"
+                          % ", ".join(str(x) for x in pids))
+        except Exception as e:
+            self.logprint(f"could not stop the headless Thetis: {type(e).__name__}: {e}")
+        self._spawned_server_pid = None
+        self._server_starting = False
+        self.after(500, self._update_server_buttons)
+
+    def _update_server_buttons(self):
+        try:
+            running = self._port_open()
+        except Exception:
+            running = False
+        starting = getattr(self, "_server_starting", False)
+        try:
+            self.server_start_btn.state(
+                ["disabled"] if (running or starting) else ["!disabled"])
+            self.server_stop_btn.state(
+                ["!disabled"] if (running or starting) else ["disabled"])
+        except Exception:
+            pass
+        try:
+            if starting:
+                txt, col = "server: starting", C["dim"]
+            elif running:
+                txt, col = "server: running", C["green"]
+            else:
+                txt, col = "server: stopped", C["dim"]
+            self.server_lbl.config(text=txt, fg=col)
+        except Exception:
+            pass
+
+    def _on_app_close(self):
+        # closing the app stops the headless server it used, so no orphan Thetis
+        # is left behind; a GUI console is never stopped.
+        try:
+            if self._headless_thetis_pids() or self._spawned_server_pid:
+                self.logprint("closing: stopping the headless TCI server")
+                self._stop_headless_server()
+            else:
+                self.logprint("closing: a GUI console is left running")
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+    def _clear_audio_output(self):
+        """Drop queued RX audio so a disconnect cannot leave a second of sound
+        playing after the UI says it is not connected."""
+        try:
+            self.audio_blocks.clear()
+            self.audio_pos = 0
+        except Exception:
+            pass
+
     def toggle_conn(self):
         if self.client:
             self._manual_disconnect = True      # a click, not a drop
+            try:
+                self.client.send(f"audio_stop:{self._trx_idx};")
+                self.client.send(f"iq_stop:{self._rx_index()};")
+            except Exception:
+                pass
             self.client.send("__close__")
             self.client = None
-            self._stop_headless_server()      # free the radio for the GUI console
+            self._clear_audio_output()
+            # H2: Disconnect only closes the websocket. The Start/Stop server
+            # buttons own the server lifecycle, so switching receiver ports no
+            # longer restarts the radio.
             self._set_state("disconnected")
+            self._update_server_buttons()
             return
-        # a server must exist before we dial: with the GUI console closed, bring the
-        # headless one up (no window, radio on) rather than failing to connect
-        if not self._ensure_server():
+        # H2 (user 2026-11-28): Connect never starts a TCI server. The
+        # Start/Stop server buttons are the only server lifecycle; Connect just
+        # opens the websocket to a port that is already being served.
+        if not self._port_open():
+            self.logprint("no TCI server is running - press Start server first")
             self._set_state("disconnected")
+            self._update_server_buttons()
             return
 
         self._manual_disconnect = False
         port = int(self.rx_var.get().split()[0])
+        if port == 50002:
+            self.logprint("50002 is the RX2 headless front-end (same DDC as console "
+                          "RX2); for the console's own RX2 use 50001 TRX 1")
         self._is_full_tci = (port == 50001)  # Phase -1a: port detect
         # TRX from the selector; headless ports have TRX 0 only
         self._connected_port = port
@@ -2268,9 +2893,15 @@ class MiniTCI(tk.Tk):
         if s == "connected":
             self.connected = True
             self._reconnect_tries = 0
+            self.pan.filter_edges_enabled = True
+            # H2 audio: the stream was opened before the console existed (the
+            # auto-started headless Thetis changes the audio endpoint); rebuild it
+            # now so a silently dead stream cannot mute the whole session.
+            self._audio_reopen_requested = True
+            self._audio_wd_last = 0.0
             self.conn_btn.config(text="Disconnect")
             self.state_lbl.config(text="● connected", fg=C["green"])
-            self.send("iq_samplerate:96000;")
+            self.send("iq_samplerate;")   # follow the server's own IQ rate
             self.send(f"iq_start:{self._rx_index()};")
             self.send(f"audio_start:{self._trx_idx};")
             self.send("amp_state;")       # the station blocks, if the console has them
@@ -2279,17 +2910,20 @@ class MiniTCI(tk.Tk):
             # TX sensors carry Thetis's own microphone reading in dBm, which the
             # S-meter shows while transmitting instead of a local guess
             self.send("tx_sensors_enable:true,250;")
-            # Never push our stored frequency here. After a TRX change it holds the
-            # OTHER receiver's value and overwrote the console's VFO (RX1's numbers
-            # landing on VFO B). Ask for the console's value instead - the reply is
-            # adopted by the vfo handler - and only write when the operator tunes.
+            # Never push stored state on connect. With a TRX selector the stored
+            # value belongs to the OTHER receiver, and a headless DDC is now shared
+            # with the console's full-window GUI (the GUI cell and this TCI port are
+            # front-ends to the SAME receiver). Read the receiver's current VFO, mode
+            # and filter and adopt them; push only what the operator changes later.
             if getattr(self, "_is_full_tci", False):
                 self.send(f"vfo:{self._vfo_addr()};")        # read: adopt the console's VFO
+                self.send(f"modulation:{self._rx_index()},{self.mode};")
+                lo, hi = self.pan.filt
+                self._send_filter_band(lo, hi)
             else:
-                self.send(f"vfo:{self._vfo_addr()},{self.freq_hz};")   # headless port: own receiver
-            self.send(f"modulation:{self._rx_index()},{self.mode};")
-            lo, hi = self.pan.filt
-            self._send_filter_band(lo, hi)
+                self.send(f"vfo:{self._vfo_addr()};")        # read: adopt the shared receiver's VFO
+                self.send(f"modulation:{self._rx_index()};")
+                self.send(f"rx_filter_band:{self._rx_index()};")
             # Phase -1a: full TCI (port 50001) uses rx_ctun_ex instead of ctun
             if getattr(self, "_is_full_tci", False):
                 self.send(f"rx_ctun_ex:{self._rx_index()},{str(self.ctun_var.get()).lower()};")
@@ -2303,7 +2937,8 @@ class MiniTCI(tk.Tk):
                 self._vox_mic_keep()
             else:
                 self.send(f"ctun:0,{str(self.ctun_var.get()).lower()};")
-            # Branch H1: restore subrx state on connect; default B = A + 2 kHz
+            # The sub's own state is adopted below (subrx_state); a local default
+            # of B = A + 2 kHz is only used when neither side has a frequency yet.
             if not self.sub_hz:
                 self.sub_hz = self.freq_hz + 2000
             if getattr(self, "_is_full_tci", False):
@@ -2326,12 +2961,12 @@ class MiniTCI(tk.Tk):
                 self.after(700, self._sub_second_read)
                 self.after(1600, self._sub_read_fallback)
             else:
+                # the sub belongs to the shared receiver too: read its state
+                # (enabled/frequency/mode/filter/balance) and adopt it from the
+                # subrx_state handler. Never push stored state at connect.
                 self.send("subrx_state:0;")
-                if self.sub_enabled:
-                    self.send("subrx:0,true;")
-                    self.send(f"vfo:1,0,{self.sub_hz};")
-                    self.send(f"sub_mode:{self._rx_index()},{self.sub_mode};")
-                    self.send(f"sub_filter:{self._rx_index()},{self.sub_filt[0]},{self.sub_filt[1]};")
+                self.send("sub_follow:0;")
+                self._sub_poll_start()
             if self.split:
                 self.send("split_enable:0,true;")
             # route audio per the saved main/sub/both selection - NOT the raw
@@ -2356,6 +2991,10 @@ class MiniTCI(tk.Tk):
         else:
             was = self.connected
             self.connected = False
+            self._sub_poll_stop()
+            self.pan.filter_edges_enabled = False
+            self.pan.hover_edge = None
+            self.pan._draw_filter_edges()
             if self.ptt or getattr(self, "tuning", False):
                 # the socket is gone: nothing can be sent any more, so drop every
                 # local TX state instead of showing a key that no longer exists
@@ -2396,10 +3035,21 @@ class MiniTCI(tk.Tk):
             pass
 
         try:
+            self._audio_watchdog()
+        except Exception:
+            pass
+
+        if time.time() - getattr(self, "_server_ui_last", 0.0) > 2.0:
+            self._server_ui_last = time.time()
+            try:
+                self._update_server_buttons()
+            except Exception:
+                pass
+
+        try:
             data, rate, dcenter = self._iq_q.get_nowait()
             if rate and int(rate) != int(self.pan.rate):
-                self.pan.rate = float(rate)
-                self.pan.span = min(max(self.pan.span, 24000), float(rate))
+                self._apply_iq_rate(rate, ui=False)
             now2 = time.time()
             if now2 - getattr(self, "_last_draw", 0) > 0.08:   # ~12 fps max
                 self._last_draw = now2
@@ -2414,7 +3064,7 @@ class MiniTCI(tk.Tk):
                     except queue.Empty:
                         break
                 if int(rate2) != int(self.pan.rate):
-                    self.pan.rate = float(rate2)
+                    self._apply_iq_rate(rate2, ui=False)
                 self.pan.update(data2, dc2)
                 self.pan._blit()
         except (queue.Empty, AttributeError):
@@ -2456,13 +3106,53 @@ class MiniTCI(tk.Tk):
 
     def _handle(self, d):
         for k, v in d.items():
+            if k in ("rx_nr_enable", "rx_nr_enable_ex",
+                     "rx_anf_enable", "rx_nb_enable", "rx_bin_enable",
+                     "sub_nr", "sub_nr_enable_ex", "sub_anf", "sub_snb",
+                     "sub_bin") and v:
+                p = str(v).split(",")
+                try:
+                    if len(p) >= 2 and int(p[0]) == self._rx_index():
+                        on = p[1].strip().lower() == "true"
+                        if k.endswith("_ex"):
+                            # rx_nr_enable_ex / sub_nr_enable_ex: <rx>,<on>,<nr>
+                            nr_mode = int(p[2]) if len(p) >= 3 else (1 if on else 0)
+                            if k.startswith("sub_"):
+                                self.sub_nr_mode = nr_mode if on else 0
+                                self.sub_noise["nr"] = self.sub_nr_mode > 0
+                            else:
+                                self.rx_nr_mode = nr_mode if on else 0
+                                self.rx_noise["nr"] = self.rx_nr_mode > 0
+                        elif k in ("rx_nr_enable", "sub_nr"):
+                            mode = 1 if on else 0
+                            if k == "sub_nr":
+                                # preserve a known NR type on a bare "on" echo
+                                self.sub_nr_mode = mode or 0
+                                self.sub_noise["nr"] = on
+                            else:
+                                self.rx_nr_mode = mode
+                                self.rx_noise["nr"] = on
+                        elif k.startswith("rx_"):
+                            self.rx_noise[{"rx_anf_enable": "anf",
+                                           "rx_nb_enable": "nb",
+                                           "rx_bin_enable": "bin"}[k]] = on
+                        else:
+                            self.sub_noise[{"sub_anf": "anf",
+                                            "sub_snb": "snb",
+                                            "sub_bin": "bin"}[k]] = on
+                        self._refresh_noise_buttons()
+                except (ValueError, IndexError, KeyError):
+                    pass
+                continue
             if k == "subrx_state" and v:
                 p = v.split(",")
                 if len(p) >= 7:
                     try:
                         st = p[1].lower() == "true"
-                        if not self.sub_enabled and st:
-                            self.sub_enabled = True
+                        if st != self.sub_enabled:
+                            # adopt the receiver's real enable state - the console
+                            # may have switched it, or this is the reconnect follow-up
+                            self.sub_enabled = st
                         srv_hz = int(float(p[2]))
                         if srv_hz > 0:
                             self.sub_hz = srv_hz       # keep local default if server never set one
@@ -2472,10 +3162,16 @@ class MiniTCI(tk.Tk):
                             self.sub_filt = (fl, fh)
                         try: self.bal_var.set(float(p[6]))
                         except Exception: pass
-                        if self.sub_enabled:
-                            self._submode_busy = True
-                            try: self.submode_var.set(self.sub_mode)
-                            finally: self._submode_busy = False
+                        # show the adopted state even while the sub is off: the
+                        # widgets must match the receiver when it is switched on
+                        self.pan.sub_filt = self.sub_filt
+                        self._sub_filter_entries_set(self.sub_filt)
+                        self._sub_sync_filtw_slider(self.sub_filt)
+                        self._submode_busy = True
+                        try:
+                            self.submode_var.set(self.sub_mode)
+                        finally:
+                            self._submode_busy = False
                         self._sub_refresh_ui()
                     except ValueError:
                         pass
@@ -2499,7 +3195,7 @@ class MiniTCI(tk.Tk):
                     st = p[2].strip().lower() == "true"
                     if st != self.sub_enabled:
                         self.sub_enabled = st
-                        self.logprint(f"Sub {'on' if st else 'off'} (50001)")
+                        self.logprint(f"Sub {'on' if st else 'off'} (SubRX{self._rx_number()})")
                         self._sub_refresh_ui()
                 continue
             if k == "amp_state" and v:
@@ -2533,6 +3229,9 @@ class MiniTCI(tk.Tk):
                 self.power_on = (k == "start")
                 self.logprint("radio " + ("ON" if self.power_on
                                           else "OFF - press POWER to switch the radio on"))
+                if self.power_on and getattr(self, "_tune_waiting_power", False):
+                    self._tune_waiting_power = False
+                    self.after(700, self._tune_after_power_on)
                 continue
 
             if k == "rx_enable" and v:
@@ -2583,8 +3282,6 @@ class MiniTCI(tk.Tk):
                     self.logprint("SubRX on (VFO B)")
                 elif not st and self.sub_enabled:
                     self.sub_enabled = False
-                    if self.split:
-                        self.split = False
                     self.logprint("SubRX off (refused or released)")
                 self._sub_refresh_ui()
                 continue
@@ -2689,6 +3386,7 @@ class MiniTCI(tk.Tk):
                         self.freq_hz = int(hz)
                         self._fmt_freq()
                         self.pan.vfo_hz = hz
+                        self._track_band_from_freq()
                         # Branch H1: data_center_hz belongs to the DDC (dds echo),
                         # NOT to A - under CTUN A floats inside the DDC and must
                         # not drag the data placement with it.
@@ -2706,16 +3404,37 @@ class MiniTCI(tk.Tk):
                     rx_i, dds_hz = -1, 0.0
                 if rx_i == self._rx_index():
                     try:
-                        self.ddc_center_hz = int(dds_hz)
-                        self.dds_lbl.config(text="DDS " + self._fmt_hz(dds_hz))
-                        self.pan.data_center_hz = dds_hz   # actual DDC center of the IQ data
-                        if self.pan.center_hz and abs(dds_hz - self.pan.center_hz) > 1:
+                        # The full TCI server (port 50001) reports DDS shifted
+                        # by the CW pitch: TCIServer.sendDDS() adds
+                        # GetDSPcwPitchShiftToZero() (+CWPitch CWL, -CWPitch
+                        # CWU). The headless servers report the raw centre.
+                        # Remove that convention offset before using dds as the
+                        # physical centre of the IQ data.
+                        dds_shift = (self._cw_display_shift()
+                                     if getattr(self, "_is_full_tci", False)
+                                     else 0.0)
+                        actual = dds_hz - dds_shift
+                        self._tci_dds_raw_hz = dds_hz
+                        self._tci_dds_actual_hz = actual
+                        self.ddc_center_hz = int(actual)
+                        self.dds_lbl.config(text="DDS " + self._fmt_hz(actual))
+                        self.pan.data_center_hz = actual
+                        self.pan.cw_shift_hz = self._cw_display_shift()
+                        self.pan.sub_cw_shift_hz = self._cw_display_shift(
+                            getattr(self, "sub_mode", None))
+                        maxoff = self._pan_limits()
+                        off = clamp(getattr(self, "_pan_offset_hz", 0.0),
+                                    -maxoff, maxoff)
+                        self._pan_offset_hz = off
+                        new_center = actual + off
+                        if self.pan.center_hz and abs(new_center - self.pan.center_hz) > 1:
                             # DDC moved (band change, classic follow, or CTUN scroll):
                             # slide the whole display + waterfall history to stay aligned
-                            self.pan.shift_waterfall(dds_hz - self.pan.center_hz)
-                            self.pan.center_hz = dds_hz
+                            self.pan.shift_waterfall(new_center - self.pan.center_hz)
+                            self.pan.center_hz = new_center
                         elif not self.pan.center_hz:
-                            self.pan.center_hz = dds_hz
+                            self.pan.center_hz = new_center
+                        self._update_pan_slider()
                     except (ValueError, IndexError):
                         pass
             elif k == "mox" and v:
@@ -2839,9 +3558,22 @@ class MiniTCI(tk.Tk):
                             self._sync_filtw_slider(self.pan.filt)
                     except ValueError:
                         pass
+            elif k == "tx_filter_band_ex" and v:
+                # tx_filter_band_ex:<low>,<high> - Thetis TX DSP filter,
+                # normalised to positive absolutes. The sideband sign is
+                # reconstructed from the current mode (UpdateTXLowHighFilterForMode).
+                p = str(v).split(",")
+                if len(p) >= 2:
+                    try:
+                        lo, hi = abs(float(p[0])), abs(float(p[1]))
+                        if lo > hi:
+                            lo, hi = hi, lo
+                        self.tx_filter_raw = (lo, max(hi, lo + 100.0))
+                    except (TypeError, ValueError):
+                        pass
             elif k == "iq_samplerate" and v:
                 try:
-                    self.pan.rate = float(int(v))
+                    self._apply_iq_rate(float(int(v)))
                 except ValueError:
                     pass
             # ---- H1: AGC echo handlers update the UI from the server state ----
@@ -2911,6 +3643,7 @@ class MiniTCI(tk.Tk):
                                 self._mode_busy = False
                                 self._submode_busy = False
                             self._sub_refresh_ui()
+                            self._apply_cw_display_shift()
                 except Exception:
                     pass
 
@@ -3055,6 +3788,71 @@ class MiniTCI(tk.Tk):
         hz = f % 1000
         return f"{mhz}.{khz:03d}.{hz:03d}"
 
+    def _refresh_noise_buttons(self):
+        for (group, key), b in getattr(self, "noise_btns", {}).items():
+            d = self.rx_noise if group == "rx" else self.sub_noise
+            if key == "nr":
+                mode = self.rx_nr_mode if group == "rx" else self.sub_nr_mode
+                on = mode > 0
+                label = "NR" if mode == 0 else f"NR{mode}"
+            else:
+                on = bool(d.get(key))
+                label = {"anf": "ANF", "nb": "NB", "snb": "NB",
+                         "bin": "BIN"}.get(key, key.upper())
+            try:
+                b.config(text=label, relief="sunken" if on else "groove",
+                         bg="#cfe0f5" if on else C["panel"])
+            except tk.TclError:
+                pass
+
+    def _noise_toggle(self, group, key):
+        if not self.connected:
+            self.logprint("connect first to use the noise controls")
+            return
+        if key == "nr":
+            # Thetis NR button: off -> NR1 -> NR2 -> NR3 -> NR4 -> off.
+            mode = (self.rx_nr_mode if group == "rx" else self.sub_nr_mode) + 1
+            if mode > 4:
+                mode = 0
+            if group == "rx":
+                self.rx_nr_mode = mode
+                self.rx_noise["nr"] = mode > 0
+                if mode == 0:
+                    self.send(f"rx_nr_enable:{self._rx_index()},false;")
+                else:
+                    self.send(f"rx_nr_enable_ex:{self._rx_index()},true,{mode};")
+                self.logprint(f"RX{self._rx_number()} NR "
+                              f"{'off' if mode == 0 else 'NR' + str(mode)}")
+            else:
+                self.sub_nr_mode = mode
+                self.sub_noise["nr"] = mode > 0
+                if mode == 0:
+                    self.send(f"sub_nr:{self._rx_index()},false;")
+                else:
+                    self.send(f"sub_nr_enable_ex:{self._rx_index()},true,{mode};")
+                self.logprint(f"SubRX{self._rx_number()} NR "
+                              f"{'off' if mode == 0 else 'NR' + str(mode)}")
+            self._refresh_noise_buttons()
+            return
+        d = self.rx_noise if group == "rx" else self.sub_noise
+        on = not bool(d.get(key))
+        d[key] = on
+        self._refresh_noise_buttons()
+        if group == "rx":
+            cmd = {"nr": "rx_nr_enable", "anf": "rx_anf_enable",
+                   "nb": "rx_nb_enable", "bin": "rx_bin_enable"}[key]
+            self.send(f"{cmd}:{self._rx_index()},{str(on).lower()};")
+            self.logprint(f"RX{self._rx_number()} {key.upper()} "
+                          f"{'on' if on else 'off'}")
+        else:
+            # The SubRX noise switches are the H1 TCI sub noise commands
+            # (SNB = the sub's spectral noise blanker, shown as NB).
+            cmd = {"nr": "sub_nr", "anf": "sub_anf",
+                   "snb": "sub_snb", "bin": "sub_bin"}[key]
+            self.send(f"{cmd}:{self._rx_index()},{str(on).lower()};")
+            self.logprint(f"SubRX{self._rx_number()} {key.upper()} "
+                          f"{'on' if on else 'off'}")
+
     def _sub_refresh_ui(self):
         on = self.sub_enabled
         self.vfo_lbl.config(text=self._fmt_sub_freq())
@@ -3063,8 +3861,9 @@ class MiniTCI(tk.Tk):
         # Thetis's SPLIT always sends the transmitter to the sub frequency, on or
         # off - so the text is fixed and the colour carries the state.
         self.split_btn.config(text="on" if self.split else "off")
-        self.tx_src_lbl.config(text=f"TX on SubRX{self._rx_number()}",
-                               fg=C["red"] if self.split else C["dim"])
+        self.tx_src_lbl.config(
+            text=("TX on SubRX" if self.split else "TX on RX") + str(self._rx_number()),
+            fg=C["red"] if self.split else C["dim"])
         self.pan.sub_hz = self.sub_hz if on else 0.0
         self.pan.sub_filt = self.sub_filt
 
@@ -3095,6 +3894,10 @@ class MiniTCI(tk.Tk):
             self._sub_send_agc()
             # audio routing lives in the General section: keep it in step
             self._apply_audio_selection(force=True)
+        # the headless echo says what was ASKED; read the full state back so the
+        # enabled/frequency fields adopt what the receiver actually did
+        if not getattr(self, "_is_full_tci", False):
+            self._sub_state_request()
         # state applied on server echo (subrx handler in _handle)
 
     def _split_toggle(self):
@@ -3102,10 +3905,8 @@ class MiniTCI(tk.Tk):
             self.logprint("connect first to use Split")
             return
         want = not self.split
-        if want and not self.sub_enabled:
-            self._sub_toggle()                  # split needs the subrx
-            if not self.sub_enabled:
-                return
+        # SPLIT and SUB are independent: SPLIT on with SUB off is valid (the
+        # transmitter moves to the sub frequency; the sub passband stays hidden).
         self.send(f"split_enable:0,{str(want).lower()};")
         # state applied on server echo
 
@@ -3137,6 +3938,7 @@ class MiniTCI(tk.Tk):
             pass
         self._sub_send_mode()
         self._sub_send_filter()
+        self._apply_cw_display_shift()
         self.logprint(f"SubVFOA mode {new_mode} filter {filt}")
 
     def _sub_send_mode(self):
@@ -3268,6 +4070,10 @@ class MiniTCI(tk.Tk):
 
     def _audiosel_changed(self, *_a):
         self.audio_sel = self.audiosel_var.get().lower()
+        if self.audio_sel == "both":
+            # both = equal main/sub mix by default; the operator can move the
+            # A<->B slider afterwards. Main/Sub keep their hard selection.
+            self.bal_var.set(0.5)
         self._apply_audio_selection()
 
     def _apply_audio_selection(self, force=False):
@@ -3294,6 +4100,50 @@ class MiniTCI(tk.Tk):
                 self.send(f"sub_balance:0,{val:.2f};")
         self._last_audio_sel = sel
         self.logprint(f"audio: {sel} (balance {val:.2f})")
+
+    # ---------------- H2: headless sub-state sync ----------------
+    # The console's full-window GUI and a headless TCI port are two front-ends to
+    # the same receiver (H1/H2 Policy A). The server broadcasts MAIN-slice changes
+    # from both sides, but the sub's state is not pushed to clients - the GUI's SUB
+    # CTRL strip writes HeadlessSubRX directly. Poll the sub snapshot while
+    # connected so console-side changes (and the server's own sub re-clamp when the
+    # full-window view opens) reach this client.
+    _SUB_POLL_MS = 1500
+
+    def _sub_state_request(self):
+        if self.connected and not getattr(self, "_is_full_tci", False):
+            self.send("subrx_state:0;")
+
+    def _sub_poll_start(self):
+        self._sub_poll_schedule()
+
+    def _sub_poll_schedule(self):
+        try:
+            job = getattr(self, "_sub_poll_job", None)
+            if job:
+                self.after_cancel(job)
+        except Exception:
+            pass
+        self._sub_poll_job = self.after(self._SUB_POLL_MS, self._sub_poll_tick)
+
+    def _sub_poll_tick(self):
+        self._sub_poll_job = None
+        try:
+            if not self.connected or getattr(self, "_is_full_tci", False):
+                return
+            self._sub_state_request()
+            self._sub_poll_schedule()
+        except Exception:
+            pass
+
+    def _sub_poll_stop(self):
+        try:
+            job = getattr(self, "_sub_poll_job", None)
+            if job:
+                self.after_cancel(job)
+        except Exception:
+            pass
+        self._sub_poll_job = None
 
     def _bal_changed(self, v):
         # balance only actively drives placement in 'Both' mode; Main/Sub force
@@ -3350,6 +4200,9 @@ class MiniTCI(tk.Tk):
                 self.send(f"vfoasub:{self._rx_index()},{self.sub_hz};")
             else:
                 self.send(f"vfo:1,0,{self.sub_hz};")
+                # the server clamps the sub to the DDC/cell window and its vfo:1,0
+                # echo carries the REQUESTED value; read the effective one back
+                self._sub_state_request()
 
     def _split_set(self, on):
         self.split = on
@@ -3396,6 +4249,46 @@ class MiniTCI(tk.Tk):
             if lo <= f < hi:
                 return name
         return None
+
+    def _band_stack_valid(self, key, st):
+        """A remembered band entry is only usable when its VFO really is inside
+        that band. An adopted/server frequency saved under the previous band label
+        used to put e.g. 80 m numbers under 40 m, so band selection jumped into the
+        wrong band."""
+        if not isinstance(st, dict):
+            return False
+        try:
+            a = int(st.get("a") or 0)
+        except (TypeError, ValueError):
+            return False
+        return a > 0 and self._band_for_freq(a) == key
+
+    def _sanitize_band_stacks(self):
+        stacks = getattr(self, "_band_stacks", None)
+        if not isinstance(stacks, dict):
+            self._band_stacks = {}
+            return
+        for key in list(stacks.keys()):
+            if not self._band_stack_valid(key, stacks.get(key)):
+                del stacks[key]
+
+    def _track_band_from_freq(self):
+        """Keep the band dropdown/cursor on the receiver's actual band. The VFO is
+        the source of truth: a label left behind after a server adoption or a
+        manual tune corrupted the band stacks on the next band click."""
+        band = self._band_for_freq(self.freq_hz)
+        if not band:
+            return
+        if (getattr(self, "_band_stack_current", None) == band
+                and self.band_var.get() == band):
+            return
+        self._band_busy = True
+        try:
+            if self.band_var.get() != band:
+                self.band_var.set(band)
+        finally:
+            self._band_busy = False
+        self._band_stack_current = band
 
     FT8_SEGMENTS_MHZ = (1.840, 3.573, 7.074, 10.136, 14.074, 18.100, 21.074, 24.915, 28.074)
 
@@ -3461,6 +4354,7 @@ class MiniTCI(tk.Tk):
         # CTUN: A floats inside the DDC (server-side RXOsc); display stays fixed,
         # only the tune line moves. The client never self-shifts here.
         self.pan.vfo_hz = self.freq_hz
+        self._track_band_from_freq()
         self.send(f"vfo:{self._vfo_addr()},{self.freq_hz};")
 
     def _tune_direct(self):
@@ -3480,6 +4374,9 @@ class MiniTCI(tk.Tk):
         if not hasattr(self, "_band_stacks"):
             self._band_stacks = {}
         key = getattr(self, "_band_stack_current", None)
+        actual = self._band_for_freq(self.freq_hz)
+        if actual and actual != key:
+            key = actual                  # the receiver is really in another band
         if key:
             self._band_stacks[key] = {
                 "a": self.freq_hz, "mode": self.mode,
@@ -3492,6 +4389,13 @@ class MiniTCI(tk.Tk):
     def _band_stack_load(self, key):
         st = getattr(self, "_band_stacks", {}).get(key)
         if not st:
+            return False
+        if not self._band_stack_valid(key, st):
+            # corrupted entry: drop it and fall back to the band default
+            try:
+                del self._band_stacks[key]
+            except Exception:
+                pass
             return False
         self._apply_state(st)
         return True
@@ -3547,7 +4451,7 @@ class MiniTCI(tk.Tk):
             else:
                 self.send("subrx:0,false;")
             self.sub_enabled = False
-        want_split = bool(st.get("split")) and want_sub
+        want_split = bool(st.get("split"))
         if self.connected:
             self.send(f"split_enable:0,{str(want_split).lower()};")
         self.split = want_split
@@ -3588,6 +4492,8 @@ class MiniTCI(tk.Tk):
     def _band_changed(self, *_):
         if getattr(self, "_loading", False):
             return                      # settings load in progress - no switch
+        if getattr(self, "_band_busy", False):
+            return                      # dropdown is following the VFO, not driving it
         name = self.band_var.get()
         prev = getattr(self, "_band_stack_current", None)
         if prev and prev != name:
@@ -3634,6 +4540,7 @@ class MiniTCI(tk.Tk):
         if getattr(self, "_mode_busy", False):
             return   # echo from the server - already in sync
         self.mode = self.mode_var.get()
+        self._apply_cw_display_shift()
         filt = _thetis_filter(self.mode_var.get(), 4)   # mode default (F5)
         self._filter_entries_set(filt if filt is not None else (-48000, 48000))
         self.send(f"modulation:{self._rx_index()},{self.mode};")
@@ -3887,9 +4794,11 @@ class MiniTCI(tk.Tk):
         dk = max(-0.5, min(0.5, dk))
         f_peak = (k + dk - n / 2) / n * self.pan.rate + self.pan.data_center_hz
         if self._tx_vfo_selected() == "B":
+            f_peak += self.pan.sub_cw_shift_hz
             self._sub_tune_to(int(round(f_peak)))
             self.logprint(f"B -> {self._fmt_sub_freq()} (peak)")
         else:
+            f_peak += self.pan.cw_shift_hz
             self.tune_to(int(round(f_peak)))
             self.logprint(f"A -> {f_peak:,.0f} Hz (peak)")
 
@@ -3913,45 +4822,140 @@ class MiniTCI(tk.Tk):
                 return "A"
         return None
 
+    def _edge_editable(self, group):
+        mode = self.mode if group == "main" else self.sub_mode
+        return mode not in ("DRM", "SPEC", "FM")
+
+    def _filter_edge_hit(self, x):
+        """Thetis: edge drags are armed within 3 px of a filter edge."""
+        tol = 3
+        hits = []
+        if (self._sub_enabled() and self.pan.sub_hz
+                and self._edge_editable("sub")):
+            for which, freq in (("low", self.pan.sub_hz + self.pan.sub_filt[0]),
+                                ("high", self.pan.sub_hz + self.pan.sub_filt[1])):
+                ex = self.pan.f2x(freq)
+                if abs(x - ex) <= tol:
+                    hits.append(("sub", which, abs(x - ex)))
+        if self._edge_editable("main"):
+            for which, freq in (("low", self.pan.vfo_hz + self.pan.filt[0]),
+                                ("high", self.pan.vfo_hz + self.pan.filt[1])):
+                ex = self.pan.f2x(freq)
+                if abs(x - ex) <= tol:
+                    hits.append(("main", which, abs(x - ex)))
+        if not hits:
+            return None
+        hits.sort(key=lambda h: h[2])
+        return (hits[0][0], hits[0][1])
+
+    def _set_edge_hover(self, edge):
+        self._hover_edge = edge
+        self.pan.hover_edge = edge
+        try:
+            self.pan._draw_filter_edges()
+            self.pan.config(cursor="sb_h_double_arrow" if edge else "crosshair")
+        except tk.TclError:
+            pass
+
+    def _start_edge_drag(self, edge, e):
+        group = edge[0]
+        self._edge_drag = edge
+        self._edge_press_x = e.x
+        self._edge_start_filt = tuple(self.pan.filt if group == "main"
+                                      else self.pan.sub_filt)
+        self._edge_last_send = 0.0
+        self._set_edge_hover(edge)
+
+    def _edge_drag_move(self, e):
+        edge = getattr(self, "_edge_drag", None)
+        if not edge or not self.pan.center_hz:
+            return
+        group, which = edge
+        dx = e.x - self._edge_press_x
+        hz_per_px = self.pan.span / float(CANVAS_W)
+        lo, hi = self._edge_start_filt
+        limit = max(1000.0, self.pan.rate / 2.0 - 100.0)
+        if group == "main":
+            # Thetis rx1_low/high_filter_drag: edge offset from the VFO.
+            val = self.pan.x2f(e.x) - self.freq_hz
+            if which == "low":
+                lo = max(-limit, min(val, hi - 10.0))
+            else:
+                hi = min(limit, max(val, lo + 10.0))
+            lo, hi = int(round(lo)), int(round(hi))
+            self.pan.filt = (float(lo), float(hi))
+            self._filter_entries_set(self.pan.filt)
+            self._sync_filtw_slider(self.pan.filt)
+        else:
+            # Thetis sub edge drags move the edge by the pointer delta.
+            diff = dx * hz_per_px
+            if which == "low":
+                lo = max(-limit, min(lo + diff, hi - 10.0))
+            else:
+                hi = min(limit, max(hi + diff, lo + 10.0))
+            lo, hi = int(round(lo)), int(round(hi))
+            self.pan.sub_filt = (float(lo), float(hi))
+            self.sub_filt = (lo, hi)
+            self._sub_filter_entries_set(self.sub_filt)
+            self._sub_sync_filtw_slider(self.sub_filt)
+        if self.connected:
+            now = time.time()
+            if now - getattr(self, "_edge_last_send", 0.0) >= 0.02:
+                self._edge_last_send = now
+                if group == "main":
+                    self._send_filter_band(lo, hi)
+                else:
+                    self._sub_send_filter((lo, hi))
+
     def _pan_click(self, e):
-        # Record start and pick which VFO's window was grabbed: VFO B (sub)
-        # if over its passband, VFO A if over its passband, else None (empty).
+        # Thetis: while the right-click click-tune mode is armed, a left click
+        # sets the VFO frequency under the crosshair and starts no drag.
+        if getattr(self, "_ct_mode", 0):
+            self._ct_press = True
+            return
+        self._ct_press = False
+        if not getattr(self, "_edge_drag", None):
+            edge = self._filter_edge_hit(e.x)
+            if edge:
+                self._start_edge_drag(edge, e)
+                return
+        # Thetis: a click in the sub window drags the sub; anything else in the
+        # receiver pane drags the main receiver (empty spectrum included).
         self._drag_x = e.x
         self._drag_y = e.y
-        self._drag_center = self.pan.center_hz
+        self._drag_press_x = e.x
+        self._drag_start_main = int(self.freq_hz)
+        self._drag_start_sub = int(self.sub_hz)
+        self._drag_last_send = 0.0
         self._moved = False
         self._freq_pending = None
-        self._drag_target = self._vfo_at_x(e.x)   # "A", "B", or None
+        self._drag_target = self._vfo_at_x(e.x) or "A"
         if self._drag_target == "B":
             self._drag_vfo = self.pan.sub_hz
             self._drag_filt = self.pan.sub_filt
-        elif self._drag_target == "A":
+        else:
             self._drag_vfo = self.pan.vfo_hz
             self._drag_filt = self.pan.filt
-        else:
-            self._drag_vfo = None
-            self._drag_filt = None
 
     def _pan_drag(self, e):
-        # Quisk OnMotion: dragging slides the grabbed VFO's window; drag speed
-        # scales with height above the X axis (near the axis = fine, top = coarse)
+        if getattr(self, "_edge_drag", None):
+            self._edge_drag_move(e)
+            return
+        # Thetis drag tuning: true pixel/frequency delta, applied continuously.
         if not self.pan.center_hz or not hasattr(self, "_drag_x"):
             return
         if abs(e.x - self._drag_x) > 2 or abs(e.y - getattr(self, "_drag_y", e.y)) > 2:
             self._moved = True
         if not self._moved:
             return
-        if self._drag_target is None:
-            return                       # dragged empty: counts as drag, no slide
-        speed = max(10.0, PAN_H - e.y) / float(PAN_H + 1)
-        dx_hz = speed * (e.x - self._drag_x) / CANVAS_W * self.pan.span
-        self._drag_x = e.x   # Quisk accumulates per-motion deltas
-        new_f = self._drag_vfo + dx_hz
-        self._drag_vfo = new_f
-        self._freq_pending = new_f
+        dx_px = e.x - self._drag_press_x
+        hz_per_px = self.pan.span / float(CANVAS_W)
+        self._drag_x = e.x
+        self._freq_pending = True
         if self._drag_target == "B":
-            # live-clamp to the filter-aware DDC edges so the blue line never
-            # leaves the passband while dragging (snaps back only at the edge)
+            # Thetis rx1_sub_drag: sub window follows the pointer (drag right
+            # tunes up), live-clamped to the filter-aware DDC edges.
+            new_f = self._drag_start_sub + dx_px * hz_per_px
             center = self.pan.data_center_hz if self.pan.data_center_hz else self.freq_hz
             fl, fh = self.pan.sub_filt
             upper = center + (48000 - max(0, fh))
@@ -3959,13 +4963,34 @@ class MiniTCI(tk.Tk):
             new_f = max(lower, min(upper, new_f))
             self.sub_hz = int(new_f)
             self._sub_refresh_ui()
+            if self.connected:
+                now = time.time()
+                if now - getattr(self, "_drag_last_send", 0.0) >= 0.03:
+                    self._drag_last_send = now
+                    self._sub_tune_to(int(new_f))   # sends vfoasub -> live audio
         else:
-            # live-follow the frequency display (command still sent on release)
+            # RXn window follows the drag (same direction as the SubRX window):
+            # dragging right tunes up. No vertical speed scaling.
+            new_f = self._drag_start_main + dx_px * hz_per_px
             self.pan.vfo_hz = new_f
             self.freq_hz = int(new_f)
             self._fmt_freq()
+            if self.connected:
+                now = time.time()
+                if now - getattr(self, "_drag_last_send", 0.0) >= 0.03:
+                    self._drag_last_send = now
+                    self.tune_to(int(new_f))         # sends vfo -> live audio
 
     def _pan_release(self, e):
+        if getattr(self, "_edge_drag", None):
+            self._edge_drag_move(e)
+            self._edge_drag = None
+            self._set_edge_hover(self._filter_edge_hit(e.x))
+            return
+        if getattr(self, "_ct_press", False):
+            self._ct_press = False
+            self._click_tune_at(e.x)
+            return
         moved = getattr(self, "_moved", False)
         if self.pan.center_hz and not moved:
             # LEFT click tunes VFO A to the clicked frequency, anywhere on the
@@ -3973,18 +4998,19 @@ class MiniTCI(tk.Tk):
             f = self.pan.x2f(e.x)
             if self.mode in ("CWU", "CWL"):
                 f = self._cw_snap(f)
+            f += self.pan.cw_shift_hz          # displayed dial = actual + pitch
             f = self._round_tune(f)          # Quisk OnLeftUp: re-round to grid
             self.tune_to(f)
             return
         if moved and getattr(self, "_freq_pending", None):
-            target = getattr(self, "_drag_target", None)
-            if target is None:
-                return                       # dragged empty waterfall: nothing
-            f = self._round_tune(self._freq_pending)
-            if target == "B" and self._sub_enabled():
-                self._sub_tune_to(f)
+            # Thetis keeps the exact dragged frequency (the last live update
+            # already tuned the radio); send one final command for certainty.
+            if getattr(self, "_drag_target", "A") == "B":
+                if self.connected:
+                    self._sub_tune_to(int(self.sub_hz))
             else:
-                self.tune_to(f)
+                if self.connected:
+                    self.tune_to(int(self.freq_hz))
 
     def _round_tune(self, f):
         # Quisk OnLeftUp FreqRound: snap tune offset to the wheel step grid
@@ -4016,15 +5042,42 @@ class MiniTCI(tk.Tk):
         return self.pan.x2f(xmax + corr)
 
     def _pan_right(self, e):
-        # RIGHT click tunes VFO B to the clicked frequency, anywhere on the
-        # waterfall (including empty space)
-        if not self.pan.center_hz or not self._sub_enabled():
+        # Thetis pnlDisplay_MouseDown, MouseButtons.Right:
+        #   Off -> VFOA (yellow) -> VFOB (blue) -> Off
+        if not self.pan.center_hz:
             return
-        f = self.pan.x2f(e.x)
-        if self.sub_mode in ("CWU", "CWL"):
-            f = self._cw_snap(f, self.pan.sub_filt)
-        f = self._round_tune(f)
-        self._sub_tune_to(f)
+        self._ct_mode = (getattr(self, "_ct_mode", 0) + 1) % 3
+        self.pan.set_ct_cursor(self._ct_mode, e.x)
+        if self._ct_mode == 1:
+            self.logprint("click-tune: YELLOW crosshair - left click sets RXn")
+        elif self._ct_mode == 2:
+            self.logprint("click-tune: BLUE crosshair - left click sets SubRXn")
+        else:
+            self.logprint("click-tune: off")
+
+    def _click_tune_at(self, x):
+        """Left click while a click-tune cursor is armed (Thetis sets the VFO to
+        the frequency under the crosshair; CW/DIG offsets and the tune grid are
+        applied like the normal click tuning)."""
+        if not self.pan.center_hz:
+            return
+        f = self.pan.x2f(x)
+        if self._ct_mode == 1:
+            if self.mode in ("CWU", "CWL"):
+                f = self._cw_snap(f)
+            f += self.pan.cw_shift_hz
+            f = self._round_tune(f)
+            self.tune_to(f)
+            self.logprint(f"click-tune yellow -> RX{self._rx_number()} "
+                          f"{f / 1e6:.6f} MHz")
+        elif self._ct_mode == 2:
+            if self.sub_mode in ("CWU", "CWL"):
+                f = self._cw_snap(f, self.pan.sub_filt)
+            f += self.pan.sub_cw_shift_hz
+            f = self._round_tune(f)
+            self._sub_tune_to(f)
+            self.logprint(f"click-tune blue -> SubRX{self._rx_number()} "
+                          f"{f / 1e6:.6f} MHz")
 
     def _yzero_changed(self, v):
         try:
@@ -4047,28 +5100,195 @@ class MiniTCI(tk.Tk):
             return
         self.pan.wf_gamma = 1.6 - 1.2 * (g / 100.0)
 
-    def _zoom_changed(self, v):
-        # Quisk zoom model: effective span = rate * zoom, centered on the VFO
+    # ---------------- display span / pan / adaptive FFT ----------------
+    def _min_span_hz(self):
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        return max(1500.0, rate / 128.0)
+
+    def _span_from_pct(self, pct):
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        mn = self._min_span_hz()
+        pct = clamp(float(pct), 0.0, 100.0)
+        return mn * (rate / mn) ** (pct / 100.0)
+
+    def _pct_from_span(self, span):
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        mn = self._min_span_hz()
+        span = clamp(float(span), mn, rate)
+        return 100.0 * np.log(span / mn) / np.log(rate / mn)
+
+    def _fft_target_for_span(self, span):
+        """Keep about one FFT bin per displayed pixel, like Thetis's high-res
+        analyser. 8192 at wide spans, 131072 for deep CW zoom."""
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        span = max(1.0, float(span))
+        need = rate * CANVAS_W / span
+        target = 8192
+        while target < need and target < 131072:
+            target <<= 1
+        target = int(clamp(target, 8192, 131072))
+        hop = int(clamp(target // 2, 4096, 16384))
+        return target, hop
+
+    def _update_span_label(self):
         try:
-            z = float(v)
+            span = float(self.pan.span)
+            self.span_lbl.config(
+                text=(f"{span / 1000:.0f} kHz" if span >= 10000
+                      else f"{span / 1000:.2f} kHz"))
+        except Exception:
+            pass
+
+    def _pan_limits(self):
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        span = float(getattr(self.pan, "span", rate) or rate)
+        return max(0.0, (rate - span) * 0.5)
+
+    def _update_pan_slider(self):
+        try:
+            maxoff = self._pan_limits()
+            off = float(getattr(self, "_pan_offset_hz", 0.0))
+            pct = 50.0 if maxoff <= 0.0 else 50.0 + 50.0 * off / maxoff
+            self.pan_view_var.set(clamp(pct, 0.0, 100.0))
+            if maxoff <= 0.0:
+                self.pan_view_lbl.config(text="centre")
+            elif abs(off) < 1.0:
+                self.pan_view_lbl.config(text="centre")
+            else:
+                self.pan_view_lbl.config(text=f"{off / 1000:+.1f} kHz")
+        except Exception:
+            pass
+
+    def _apply_pan_offset(self, off, shift_history=True):
+        maxoff = self._pan_limits()
+        off = clamp(float(off), -maxoff, maxoff)
+        self._pan_offset_hz = off
+        base = (self.pan.data_center_hz if self.pan.data_center_hz
+                else float(self.freq_hz or 0.0))
+        if base:
+            old = self.pan.center_hz
+            new = base + off
+            if shift_history and old and abs(new - old) > 0.5:
+                self.pan.shift_waterfall(new - old)
+            self.pan.center_hz = new
+        self._update_pan_slider()
+
+    def _apply_span(self, span):
+        rate = float(getattr(self.pan, "rate", 0.0) or 96000.0)
+        span = clamp(float(span), self._min_span_hz(), rate)
+        changed = abs(span - float(getattr(self.pan, "span", span))) > 0.5
+        self.pan.span = span
+        target, hop = self._fft_target_for_span(span)
+        self._iq_fft_samples = target
+        self._iq_hop_samples = hop
+        self._iq_new_bytes = 0
+        self._span_pct = self._pct_from_span(span)
+        if changed:
+            self.pan._wf_img[:] = 0          # stale rows belong to the old span
+        # keep the display window inside the DDC bandwidth and re-centre
+        self._apply_pan_offset(getattr(self, "_pan_offset_hz", 0.0),
+                               shift_history=False)
+        self._update_span_label()
+        return span
+
+    def _span_changed(self, v):
+        try:
+            pct = float(v)
         except (ValueError, tk.TclError):
             return
-        if z < 1:
-            new_span = 96000.0
-        else:
-            # 0..100 slider -> 96k..24k logarithmic-ish
-            new_span = 96000.0 * (1.0 - 0.75 * z / 100.0)
-        new_span = clamp(new_span, 24000, min(384000, self.pan.rate or 96000))
-        self.pan.center_hz = self.freq_hz if self.freq_hz else self.pan.center_hz
-        self.pan.span = new_span
-        self.pan._wf_img[:] = 0   # clear stale rows drawn at the old span
-        self.zoom_lbl.config(text=f"{new_span / 1000:.0f} kHz")
+        self._span_pct = clamp(pct, 0.0, 100.0)
+        self._apply_span(self._span_from_pct(self._span_pct))
+        self._update_pan_slider()
+
+    def _pan_view_changed(self, v):
+        try:
+            pct = float(v)
+        except (ValueError, tk.TclError):
+            return
+        maxoff = self._pan_limits()
+        off = 0.0 if maxoff <= 0.0 else (pct - 50.0) / 50.0 * maxoff
+        self._apply_pan_offset(off)
+
+    def _pan_center(self):
+        base = (self.pan.data_center_hz if self.pan.data_center_hz
+                else float(self.freq_hz or 0.0))
+        self._apply_pan_offset(float(self.freq_hz or base) - base)
+
+    # ---------------- CW pitch display parity ----------------------------
+    def _cw_display_shift(self, mode=None):
+        """Thetis getCWSideToneShift: CWL +CWPitch, CWU -CWPitch, else 0."""
+        mode = self.mode_var.get() if mode is None else mode
+        if mode == "CWL":
+            return float(CW_PITCH)
+        if mode == "CWU":
+            return -float(CW_PITCH)
+        return 0.0
+
+    def _apply_cw_display_shift(self):
+        """Mode changed: move the grid labels/zero line to the CW pitch frame
+        without moving the physical data or the filter geometry."""
+        try:
+            shift = self._cw_display_shift()
+            self.pan.cw_shift_hz = shift
+            self.pan.sub_cw_shift_hz = self._cw_display_shift(
+                getattr(self, "sub_mode", None))
+            actual = float(getattr(self, "_tci_dds_actual_hz", 0.0) or 0.0)
+            if actual:
+                self.pan.data_center_hz = actual
+            base = (self.pan.data_center_hz if self.pan.data_center_hz
+                    else float(self.freq_hz or 0.0))
+            maxoff = self._pan_limits()
+            off = clamp(getattr(self, "_pan_offset_hz", 0.0), -maxoff, maxoff)
+            self._pan_offset_hz = off
+            if base:
+                self.pan.center_hz = base + off
+            self._update_pan_slider()
+        except Exception:
+            pass
+
+    def _apply_iq_rate(self, rate, ui=True):
+        """The IQ stream's sample rate is the available panafall bandwidth - never
+        a hardcoded 96 kHz. Recompute the adaptive FFT for the selected span."""
+        try:
+            rate = float(rate)
+        except (TypeError, ValueError):
+            return
+        if rate <= 0:
+            return
+        self.pan.rate = rate
+        span = self._span_from_pct(getattr(self, "_span_pct", 100.0))
+        self._apply_span(span)
+        if ui:
+            try:
+                self.span_var.set(clamp(getattr(self, "_span_pct", 100.0), 0.0, 100.0))
+            except Exception:
+                pass
+            self._update_span_label()
+            self._update_pan_slider()
 
     def _pan_motion(self, e):
         if not self.pan.center_hz:
             return
-        # Quisk has a plain crosshair over the graph; keep edge hints only
-        self.pan.config(cursor="crosshair")
+        if getattr(self, "_edge_drag", None):
+            self._edge_drag_move(e)
+            self._set_edge_hover(self._edge_drag)
+            return
+        if getattr(self, "_ct_mode", 0):
+            self._set_edge_hover(None)
+            self.pan.set_ct_cursor(self._ct_mode, e.x)
+            return
+        # Thetis: SizeWE (<->) over a filter edge, highlight that edge.
+        edge = self._filter_edge_hit(e.x)
+        self._set_edge_hover(edge)
+        if not edge:
+            self.pan.config(cursor="crosshair")
+
+    def _pan_leave(self, _e=None):
+        # Thetis hides the long cursor while the pointer is outside the display;
+        # the armed mode itself survives.
+        self._set_edge_hover(None)
+        if getattr(self, "_ct_mode", 0):
+            self.pan.set_ct_cursor(self._ct_mode, -1)
 
     def _pan_wheel(self, e):
         # Quisk OnWheel: fine-tune the VFO under the cursor (VFO B's blue
@@ -4355,6 +5575,9 @@ class MiniTCI(tk.Tk):
             self.logprint("not connected - PTT ignored (click Connect)")
             self._set_state("disconnected")
             return
+        if not self.power_on:
+            self.logprint("radio is off - press POWER first (PTT ignored)")
+            return
         if self.ptt:
             return
         self.ptt = True
@@ -4362,7 +5585,7 @@ class MiniTCI(tk.Tk):
         self.send("audio_stream_sample_type:float32;")
         self.send("audio_stream_channels:1;")
         self.send("audio_stream_samples:1024;")
-        self.send("trx:0,true,tci;")     # 'tci' = server takes TX audio from us
+        self.send(f"trx:{self._trx_idx},true,tci;")     # 'tci' = server takes TX audio from us
         self.tune_active = False         # PTT is the mic path, not the tuner
         self._key_requested = True
         self._key_false_since = None
@@ -4480,6 +5703,14 @@ class MiniTCI(tk.Tk):
         if self.ptt:
             self.logprint("PTT active - Tune not available")
             return
+        if not self.power_on:
+            if not getattr(self, "_tune_waiting_power", False):
+                self._tune_waiting_power = True
+                self.logprint("radio is off - powering it on for Tune")
+                self.send("start;")
+            else:
+                self.logprint("radio off - waiting for power before Tune")
+            return
         self.tuning = True
         self.tune_phase = 0.0
         self.tune_sample_pos = 0
@@ -4491,8 +5722,8 @@ class MiniTCI(tk.Tk):
         # trx claims the TX audio stream ('tci'); tune:<rx>,true drives Thetis's
         # own TUN button so both apps show the SAME source (without it Thetis
         # shows MOX and MiniTCI's PTT appears to fire with the tuner)
-        self.send("trx:0,true,tci;")
-        self.send("tune:0,true;")
+        self.send(f"trx:{self._trx_idx},true,tci;")
+        self.send(f"tune:{self._trx_idx},true;")
         self.tune_active = True
         self._key_requested = True
         self._key_false_since = None
@@ -4501,11 +5732,19 @@ class MiniTCI(tk.Tk):
         self._start_tx_tick()
         self.logprint(f"Tune ON: 1500 Hz tone at {self.tune_drive_pct}% console power")
 
+    def _tune_after_power_on(self):
+        """The radio finished powering on for a deferred Tune request."""
+        self._tune_waiting_power = False
+        if self.connected and not self.tuning and not self.ptt:
+            self.logprint("radio on - Tune ON")
+            self.tune_toggle()
+
     def tune_stop(self):
+        self._tune_waiting_power = False
         if not self.tuning:
             return
         self.tuning = False
-        self.send("tune:0,false;")       # release Thetis's TUN as well
+        self.send(f"tune:{self._trx_idx},false;")       # release Thetis's TUN as well
         self.tune_active = False
         self.ptt_off()
 
@@ -4536,8 +5775,8 @@ class MiniTCI(tk.Tk):
         if getattr(self, "tuning", False):
             # a tune carrier must be dropped on Thetis too, not only the key
             self.tuning = False
-            self.send("tune:0,false;")
-        self.send("trx:0,false,tci;")
+            self.send(f"tune:{self._trx_idx},false;")
+        self.send(f"trx:{self._trx_idx},false,tci;")
         self.tune_active = False
         self._key_requested = False
         self._key_false_since = None
@@ -4656,5 +5895,39 @@ class MiniTCI(tk.Tk):
             pass
 
 
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def _acquire_single_instance():
+    """Windows named mutex: only one MiniTCI may run. Two clients fight over the
+    TCI arbiter, and a second window left behind is connected without the
+    operator realising - it keeps playing audio and looks like a dead client."""
+    global _SINGLE_INSTANCE_HANDLE
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool,
+                                          ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        _SINGLE_INSTANCE_HANDLE = kernel32.CreateMutexW(
+            None, False, "Local\\MiniTCI-SingleInstance")
+        if not _SINGLE_INSTANCE_HANDLE:
+            return True                     # cannot tell: do not block the app
+        return kernel32.GetLastError() != 183      # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
 if __name__ == "__main__":
+    if not _acquire_single_instance():
+        try:
+            _root = tk.Tk()
+            _root.withdraw()
+            import tkinter.messagebox as _mb
+            _mb.showwarning("MiniTCI",
+                            "MiniTCI is already running - close the other window first.")
+            _root.destroy()
+        except Exception:
+            pass
+        raise SystemExit(0)
     MiniTCI().mainloop()

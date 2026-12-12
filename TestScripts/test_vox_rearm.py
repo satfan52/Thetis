@@ -64,6 +64,7 @@ def main():
         app.withdraw()
         app._loading = True
         app.connected = True
+        app.power_on = True
         app._is_full_tci = True
         app.send = lambda c: app.sent.append(c)
         app.sent = []

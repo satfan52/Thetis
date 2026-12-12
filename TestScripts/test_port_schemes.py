@@ -54,13 +54,54 @@ def main():
         app.pan.center_hz = 14_074_000.0
         app.pan.data_center_hz = 14_074_000.0
 
+        # --- connect must READ a shared headless receiver, never push ----------
+        app._is_full_tci = False
+        app._connected_port = 50003
+        app.connected = True
+        app.sub_enabled = True
+        sent = capture(app, app._set_state, "connected")
+        writes = [s for s in sent if s.startswith((
+            "vfo:0,0,", "vfo:1,0,", "modulation:0,", "rx_filter_band:0,",
+            "subrx:0,", "sub_mode:0,", "sub_filter:0,"))]
+        check("headless connect sends no stored writes", writes, [])
+        for want in ("vfo:0,0;", "modulation:0;", "rx_filter_band:0;",
+                     "subrx_state:0;", "sub_follow:0;"):
+            check(f"headless connect reads {want}", want in sent, True)
+        check("headless connect arms the sub poll", app._sub_poll_job is not None, True)
+        app._sub_poll_stop()
+
+        # --- the periodic poll sends the read form -----------------------------
+        app._is_full_tci = False
+        app.connected = True
+        sent = capture(app, app._sub_poll_tick)
+        check("headless sub poll reads subrx_state", sent, ["subrx_state:0;"])
+        app._sub_poll_stop()
+
+        # --- 50002 must be labelled as the headless RX2 front-end --------------
+        labels = []
+
+        def collect_labels(widget):
+            for w in widget.winfo_children():
+                try:
+                    if w.winfo_class() == "TCombobox":
+                        vals = [str(x) for x in w.cget("values")]
+                        if any("50001" in v for v in vals):
+                            labels.extend(vals)
+                except Exception:
+                    pass
+                collect_labels(w)
+
+        collect_labels(app)
+        check("50002 label says headless", "50002 (RX2 headless)" in labels, True)
+
         for full, port, tag in ((True, 50001, "50001"), (False, 50003, "headless")):
             app._is_full_tci = full
 
             # --- sub frequency tune -----------------------------------------
             app.sub_enabled = True
             sent = capture(app, app._sub_tune_to, 14_080_000)
-            want = ["vfoasub:0,14080000;"] if full else ["vfo:1,0,14080000;"]
+            want = (["vfoasub:0,14080000;"] if full
+                    else ["vfo:1,0,14080000;", "subrx_state:0;"])
             check(f"{tag} sub tune vocabulary", sent, want)
 
             # --- VFO A tune: identical on both schemes ----------------------

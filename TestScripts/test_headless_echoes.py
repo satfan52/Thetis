@@ -97,6 +97,14 @@ def main():
         check("headless subrx_state sets sub mode", app.sub_mode, "CWU")
         check("headless subrx_state sets sub filter", app.sub_filt, (500, 2300))
         check("headless subrx_state leaves VFO A", app.freq_hz, A)
+        check("headless subrx_state shows the adopted mode",
+              app.submode_var.get(), "CWU")
+        check("headless subrx_state shows the adopted filter",
+              (int(app.sub_filt_low_entry.get()), int(app.sub_filt_high_entry.get())),
+              (500, 2300))
+        app.sub_enabled = True
+        app._handle({"subrx_state": f"0,false,{SUB},CWU,500,2300,0.50"})
+        check("headless subrx_state adopts a disabled sub", app.sub_enabled, False)
 
         # --- trx / mox / sensors -------------------------------------------
         reset()

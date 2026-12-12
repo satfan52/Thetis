@@ -1914,6 +1914,19 @@ case "sub_follow":
                             }
                         }
                         break;
+                    case "sub_nr_enable_ex":
+                        {
+                            if (args.Length >= 3 && bool.TryParse(args[1], out bool nrOn)
+                                && int.TryParse(args[2], out int nrMode))
+                            {
+                                int target = nrOn ? Math.Max(1, Math.Min(4, nrMode)) : 0;
+                                HeadlessSubRX.SetNrMode(_server.BaseRxIndex, target);
+                                string on = (target > 0).ToString().ToLowerInvariant();
+                                _server.BroadcastText($"sub_nr:0,{on};");
+                                _server.BroadcastText($"sub_nr_enable_ex:0,{on},{target};");
+                            }
+                        }
+                        break;
 
                     case "sub_anf":
                         {
@@ -1931,6 +1944,55 @@ case "sub_follow":
                             {
                                 HeadlessSubRX.SetSnb(_server.BaseRxIndex, snbOn);
                                 _server.BroadcastText($"sub_snb:0,{snbOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+
+                    case "sub_bin":
+                        {
+                            if (args.Length >= 2 && bool.TryParse(args[1], out bool binOn))
+                            {
+                                HeadlessSubRX.SetBin(_server.BaseRxIndex, binOn);
+                                _server.BroadcastText($"sub_bin:0,{binOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+
+                    // H1 (user 2026-11-28): the headless receiver's own noise
+                    // controls - same command names as the full TCI server.
+                    case "rx_nr_enable":
+                        {
+                            if (args.Length >= 2 && bool.TryParse(args[1], out bool nzOn))
+                            {
+                                HeadlessSliceManager.Instance.SetSliceNr(_server.BaseRxIndex, nzOn ? 1 : 0);
+                                _server.BroadcastText($"rx_nr_enable:{args[0]},{nzOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+                    case "rx_anf_enable":
+                        {
+                            if (args.Length >= 2 && bool.TryParse(args[1], out bool nzOn))
+                            {
+                                HeadlessSliceManager.Instance.SetSliceAnf(_server.BaseRxIndex, nzOn);
+                                _server.BroadcastText($"rx_anf_enable:{args[0]},{nzOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+                    case "rx_nb_enable":
+                        {
+                            if (args.Length >= 2 && bool.TryParse(args[1], out bool nzOn))
+                            {
+                                HeadlessSliceManager.Instance.SetSliceNb(_server.BaseRxIndex, nzOn);
+                                _server.BroadcastText($"rx_nb_enable:{args[0]},{nzOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+                    case "rx_bin_enable":
+                        {
+                            if (args.Length >= 2 && bool.TryParse(args[1], out bool nzOn))
+                            {
+                                HeadlessSliceManager.Instance.SetSliceBin(_server.BaseRxIndex, nzOn);
+                                _server.BroadcastText($"rx_bin_enable:{args[0]},{nzOn.ToString().ToLowerInvariant()};");
                             }
                         }
                         break;

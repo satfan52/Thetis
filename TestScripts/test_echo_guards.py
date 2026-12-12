@@ -27,6 +27,15 @@ def main():
         app.withdraw()
         app._loading = True          # suppress side effects of var writes
         app._is_full_tci = True      # behave as a port-50001 client
+        # persisted settings from another test may be a CW mode; dds is only
+        # pitch-shifted in CW, so pin the mode for these echo checks
+        app._mode_busy = True
+        try:
+            app.mode = "USB"
+            app.mode_var.set("USB")
+        finally:
+            app._mode_busy = False
+        app._apply_cw_display_shift()
 
         A = 14_074_000
         SUB = 7_074_000              # deliberately a different band
