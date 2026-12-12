@@ -10861,6 +10861,12 @@ for (int r = 0; r < 8; r++)
                         Display.H1CellMeterSub[0] = s1;
                         Display.H1CellTx[0] = (h1effCellTx & 3) != 0;
                         Display.H1CellAudio[0] = false;
+                        Display.H1CellSecondText[0] = "";
+                        Display.H1CellSecondKind[0] = 0;
+                        if (chkEnableMultiRX != null && chkEnableMultiRX.Checked && VFOASubFreq > 1.0)
+                        { Display.H1CellSecondText[0] = VFOASubFreq.ToString("f6"); Display.H1CellSecondKind[0] = 1; }
+                        else if (chkSubVFOATX != null && chkSubVFOATX.Checked && VFOASubFreq > 1.0)
+                        { Display.H1CellSecondText[0] = VFOASubFreq.ToString("f6"); Display.H1CellSecondKind[0] = 2; }
                         Display.H1RowTxMask[0] = (chkSubVFOATX != null && chkSubVFOATX.Checked) ? 2
                             : ((chkVFOATX != null && chkVFOATX.Checked) ? 1 : 0);
                         Display.H1RowSubEnabled[0] = Display.SubRX1Enabled;
@@ -10880,6 +10886,12 @@ for (int r = 0; r < 8; r++)
                         Display.H1CellMeterSub[1] = s2;
                         Display.H1CellTx[1] = (h1effCellTx & 12) != 0;
                         Display.H1CellAudio[1] = false;
+                        Display.H1CellSecondText[1] = "";
+                        Display.H1CellSecondKind[1] = 0;
+                        if (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked && rx2_enabled && VFOBSubFreq > 1.0)
+                        { Display.H1CellSecondText[1] = VFOBSubFreq.ToString("f6"); Display.H1CellSecondKind[1] = 1; }
+                        else if (chkSubVFOBTX != null && chkSubVFOBTX.Checked && rx2_enabled && VFOBSubFreq > 1.0)
+                        { Display.H1CellSecondText[1] = VFOBSubFreq.ToString("f6"); Display.H1CellSecondKind[1] = 2; }
                         Display.H1RowTxMask[1] = !rx2_enabled ? 0
                             : ((chkSubVFOBTX != null && chkSubVFOBTX.Checked) ? 2
                                 : ((chkVFOBTX != null && chkVFOBTX.Checked) ? 1 : 0));
@@ -10984,6 +10996,13 @@ for (int r = 0; r < 8; r++)
                     // publishing its position then, so the display can mark that window.
                     bool subShown = sub.Enabled || (_h1VoiceTxRx == r && _h1VoiceTxSub);
                     Display.H1RowSubOffsetHz[r] = (subShown && sub.FreqHz > 0) ? (int)Math.Round(sub.FreqHz - centre * 1e6) : 0;
+                    Display.H1CellSecondText[r] = "";
+                    Display.H1CellSecondKind[r] = 0;
+                    if (sub.FreqHz > 0)
+                    {
+                        if (sub.Enabled) { Display.H1CellSecondText[r] = (sub.FreqHz / 1e6).ToString("f6"); Display.H1CellSecondKind[r] = 1; }
+                        else if (_h1VoiceTxRx == r && _h1VoiceTxSub) { Display.H1CellSecondText[r] = (sub.FreqHz / 1e6).ToString("f6"); Display.H1CellSecondKind[r] = 2; }
+                    }
 
                     // running slice: the WDSP S-meter; dormant slice: the analyser
                     // trace peak is the honest fallback (its channel meter is frozen).
@@ -13031,6 +13050,39 @@ for (int r = 0; r < 8; r++)
         // H1 (user 2026-11-21): the cell's centre caption is the frequency-tuning surface.
         // A wheel notch moves the digit under the pointer (10^digit Hz); DDC1/DDC2 follow the
         // same VFO target their cell wheel already uses, DDC3-DDC8 tune their headless slice.
+        // H2 item 3: the second readout tunes its own VFO - the native SubVFOA/SubVFOB for
+        // RX1/RX2, the headless sub VFO (or its SPLT TX frequency) for RX3..RX8.
+        private void H1CellSecondCaptionWheel(int row, int digit, int steps)
+        {
+            try
+            {
+                if (row < 0 || row > 7 || digit < 0) return;
+                int mult = 1;
+                for (int i = 0; i < digit; i++) mult *= 10;
+                long hz;
+                if (row == 0) hz = (long)Math.Round(VFOASubFreq * 1e6);
+                else if (row == 1) hz = (long)Math.Round(VFOBSubFreq * 1e6);
+                else { HeadlessSubRX.State s0 = HeadlessSubRX.Get(row); if (s0 == null) return; hz = s0.FreqHz; }
+                if (hz <= 0) return;
+                hz += (long)steps * mult;
+                if (row == 0) VFOASubFreq = Math.Round(hz / 1e6, 6);
+                else if (row == 1) VFOBSubFreq = Math.Round(hz / 1e6, 6);
+                else
+                {
+                    HeadlessSubRX.State s = HeadlessSubRX.Get(row);
+                    if (s.Enabled) HeadlessSubRX.SetFreq(row, hz);
+                    else if (_h1VoiceTxRx == row && _h1VoiceTxSub)
+                    {
+                        HeadlessSlice sl = HeadlessSliceManager.Instance.GetSlice(row);
+                        if (sl != null) HeadlessSubRX.SetTxFreq(row, hz, sl.FilterLow, sl.FilterHigh);
+                    }
+                    else HeadlessSubRX.SetFreq(row, hz);
+                }
+                H1PublishCellMeters();
+            }
+            catch { }
+        }
+
         private void H1CellCaptionWheel(int row, int digit, int num_steps)
         {
             if (row < 0 || row > 7 || digit < 0 || num_steps == 0) return;
@@ -45389,6 +45441,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     if (Display.H1CellCaptionHit(h1cfPt.X, h1cfPt.Y, out h1cfRow, out h1cfDigit))
                     {
                         H1CellCaptionWheel(h1cfRow, h1cfDigit, num_steps);
+                        return;
+                    }
+                    int h1cf2Row, h1cf2Digit;
+                    if (Display.H1CellSecondCaptionHit(h1cfPt.X, h1cfPt.Y, out h1cf2Row, out h1cf2Digit))
+                    {
+                        H1CellSecondCaptionWheel(h1cf2Row, h1cf2Digit, num_steps);
                         return;
                     }
                 }

@@ -297,6 +297,10 @@ namespace Thetis
         public static readonly bool[] H1RowTci = new bool[8];         // a TCI client uses this slice too
         public static readonly bool[] H1RowSubAudio = new bool[8];     // the slice's sub is in the mix too
         public static readonly int[] H1RowTxMask = new int[8];      // bit0 main, bit1 sub (TX source)
+        // H2 item 3: the second frequency readout of a cell - " none, otherwise MHz text;
+        // kind 1 = sub receiver running (blue), kind 2 = SPLT TX window (yellow).
+        public static readonly string[] H1CellSecondText = new string[8];
+        public static readonly int[] H1CellSecondKind = new int[8];
         public static readonly bool[] H1CellAudio = new bool[8];      // TCI audio on this slice
         public static readonly bool[] H1CellTx = new bool[8];         // this slice is the digital TX
         public static readonly int[] H1RowSubLow = new int[8];
@@ -6930,8 +6934,13 @@ namespace Thetis
                 int yAbs = h1row * rowH;
                 if (yAbs >= H) break;
                 int y0 = 0;                     // local to the cell; the render transform places it
-                int wfY = specH;
-                int hWf = Math.Min(wfH, rowH - specH - 1);
+                // H2 item 3: the second readout needs a line below the first; only that
+                // cell's spectrum shrinks (all eight cells use this same path).
+                int h1cap2 = string.IsNullOrEmpty(H1CellSecondText[r]) ? 0 : 18;
+                int h1specH = specH - h1cap2;
+                if (h1specH < 40) h1specH = specH;
+                int wfY = h1specH;
+                int hWf = Math.Min(wfH, rowH - h1specH - 1);
                 if (hWf <= 0) continue;
                 Matrix3x2 h1was = _d2dRenderTarget.Transform;
                 _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
@@ -7066,10 +7075,10 @@ namespace Thetis
                         float v = vraw + (r == 1 ? RX2Offset : RX1Offset);
                         float p = (grid_max - v) / span;
                         if (p < 0f) p = 0f; else if (p > 1f) p = 1f;
-                        int y = y0 + (int)(p * (specH - 16));
+                        int y = y0 + (int)(p * (h1specH - 16));
                         // H1 (user 2026-11-21): fill under the trace with the normal view's
                         // data fill brush, then outline the trace with its data line brush.
-                        drawLineDX2D(h1FillBrush, i, y, i, y0 + specH - 2, 1);
+                        drawLineDX2D(h1FillBrush, i, y, i, y0 + h1specH - 2, 1);
                         if (h1PrevY >= 0)
                             drawLineDX2D(h1LineBrush, i - 1, h1PrevY, i, y, _display_line_width);
                         h1PrevY = y;
@@ -7086,9 +7095,9 @@ namespace Thetis
 
                 // H1 (user 2026-11-09): the 2x4 cells had only the centre caption - give every DDC
                 // its own dB (vertical) and frequency (horizontal) scales. They use the same mappings
-                // as the trace (grid max at the top, span down to specH-16) and the cell's own span,
+                // as the trace (grid max at the top, span down to h1specH-16) and the cell's own span,
                 // so the numbers sit on the content and line up with the tuning windows.
-                H1DrawCellScales(cellW, specH, h1Low, h1High, centre, grid_max, grid_min, 0);
+                H1DrawCellScales(cellW, h1specH, h1Low, h1High, centre, grid_max, grid_min, 0);
                 H1DrawCellSMeter(r);
 
                 // H1 (user 2026-11-21): the centre caption is the cell's tuning readout - draw it
@@ -7105,6 +7114,24 @@ namespace Thetis
                 if (h1cfBrush != null && h1cfFont != null)
                 {
                     drawStringDX2D(h1cfText, h1cfFont, h1cfBrush, H1_CF_CAPTION_X, y0 + H1_CF_CAPTION_TOP);
+                    // H2 item 3: second clock below the main readout (blue = sub receiver,
+                    // yellow = SPLT TX window). Hidden when the cell has neither.
+                    string h1s2 = H1CellSecondText[r];
+                    if (!string.IsNullOrEmpty(h1s2) && h1cfFont != null)
+                    {
+                        SharpDX.Direct2D1.Brush h1s2b = H1CellSecondKind[r] == 1
+                            ? m_bDX2_sub_rx_filter_brush
+                            : (m_bDX2_h1_tx_edge != null ? m_bDX2_h1_tx_edge : h1cfBrush);
+                        if (h1s2b != null)
+                        {
+                            // small marker in the left margin: the second readout is a
+                            // separately tunable line (same colour as its digits)
+                            drawFillRectangleDX2D(h1s2b, H1_CF_CAPTION_X - 5,
+                                y0 + H1_CF_CAPTION_TOP + 19, 3, 11);
+                            drawStringDX2D(h1s2, h1cfFont, h1s2b, H1_CF_CAPTION_X,
+                                y0 + H1_CF_CAPTION_TOP + 17);
+                        }
+                    }
                     // H2 DEC5: cross-band marker in the TX cell's caption row. The digits turn red
                     // while keyed, so the marker is the normal view's red '≠' glyph after them
                     // instead of tinting the caption (no cross-band confusion with the keyed red).
@@ -7267,7 +7294,7 @@ namespace Thetis
                             vfoa_sub_win_right = Math.Max(fl, fr);
                             H1RowSubWinLeft[0] = vfoa_sub_win_left;
                             H1RowSubWinRight[0] = vfoa_sub_win_right;
-                            H1DrawRxWindow(1, fl, fr, cellW, specH, h1rx, 0, false, y0, false,
+                            H1DrawRxWindow(1, fl, fr, cellW, h1specH, h1rx, 0, false, y0, false,
                                 m_bDX2_sub_rx_filter_brush, m_bDX2_sub_rx_filter_brush_solid);
                         }
                         else if (r == 1 && sub_rx2_enabled)
@@ -7279,7 +7306,7 @@ namespace Thetis
                             vfob_sub_win_right = Math.Max(fl, fr);
                             H1RowSubWinLeft[1] = vfob_sub_win_left;
                             H1RowSubWinRight[1] = vfob_sub_win_right;
-                            H1DrawRxWindow(3, fl, fr, cellW, specH, h1rx, 0, false, y0, false,
+                            H1DrawRxWindow(3, fl, fr, cellW, h1specH, h1rx, 0, false, y0, false,
                                 m_bDX2_sub_rx_filter_brush, m_bDX2_sub_rx_filter_brush_solid);
                         }
 
@@ -7306,7 +7333,7 @@ namespace Thetis
                             H1RowWinLeft[1] = vfob_win_left;
                             H1RowWinRight[1] = vfob_win_right;
                         }
-                        H1DrawRxWindow(r == 0 ? 0 : 2, flx, frx, cellW, specH, h1rx, 0, false, y0, false,
+                        H1DrawRxWindow(r == 0 ? 0 : 2, flx, frx, cellW, h1specH, h1rx, 0, false, y0, false,
                             m_bDX2_display_filter_brush, m_bDX2_display_filter_brush_solid);
 
                         // H2 parity (A3): the SPLT-with-SubOFF crosshair - the side's sub VFO is the
@@ -7333,7 +7360,7 @@ namespace Thetis
                             if (r == 0) { vfoa_sub_win_left = h1txl; vfoa_sub_win_right = h1txr; }
                             else { vfob_sub_win_left = h1txl; vfob_sub_win_right = h1txr; }
                             H1DrawTxWindow(h1txl, h1txr,
-                                cellW, specH, h1rx, 0, false, y0, false);
+                                cellW, h1specH, h1rx, 0, false, y0, false);
                         }
                     }
                 }
@@ -7342,7 +7369,7 @@ namespace Thetis
                 {
                     // H1 (M1 step 3): the six spare DDC cells draw their own
                     // slice windows from the state the console publishes.
-                    H1DrawSpareCellWindow(r, h1Low, h1High, cellW, rowH, specH);
+                    H1DrawSpareCellWindow(r, h1Low, h1High, cellW, rowH, h1specH);
                 }
                 // H1 (user 2026-11-03): the window centre cross - the '+' expected on a tuning
                 // window - drawn in the cell's own coordinate space
@@ -7355,7 +7382,7 @@ namespace Thetis
                     if (h1mk != null && h1wr > h1wl)
                     {
                         int h1cx = (h1wl + h1wr) / 2;
-                        int h1cy = specH / 2;
+                        int h1cy = h1specH / 2;
                         drawLineDX2D(h1mk, h1cx - 5, h1cy, h1cx + 5, h1cy, 1);
                         drawLineDX2D(h1mk, h1cx, h1cy - 5, h1cx, h1cy + 5, 1);
                     }
@@ -7500,6 +7527,19 @@ namespace Thetis
         }
 
         // row: cell 0..7; digit: power of ten of the digit under the pointer (0 = 1 Hz .. 7 = 10 MHz)
+        // H2 item 3: the second readout sits one line below the first; reuse the first
+        // caption's digit geometry (same font/format) with the row offset.
+        public static bool H1CellSecondCaptionHit(int x, int y, out int row, out int digit)
+        {
+            row = -1;
+            digit = -1;
+            if (!H1CellCaptionHit(x, y - 17, out row, out digit)) return false;
+            if (row < 0 || row > 7) return false;
+            string t = H1CellSecondText[row];
+            if (string.IsNullOrEmpty(t)) return false;
+            return digit >= 0 && digit < t.Length;
+        }
+
         public static bool H1CellCaptionHit(int x, int y, out int row, out int digit)
         {
             row = -1;
