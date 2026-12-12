@@ -10438,6 +10438,9 @@ for (int zr = 0; zr < 8; zr++)
 
             _h1SpareDragCell = cell;
             _h1SpareDragKind = 0;
+            // H1 (user 2026-12-12): capture the mouse so a release outside the panel still
+            // reaches H1SpareCellMouseUp instead of leaving a stale drag behind.
+            if (pnlDisplay != null) pnlDisplay.Capture = true;
             _h1SpareDragStartX = e.X;
             _h1SpareDragMoved = false;
             _h1SpareDragStartCentre = Display.H1RowCentreMHz[cell];
@@ -10578,6 +10581,7 @@ for (int zr = 0; zr < 8; zr++)
             int kind = _h1SpareDragKind;
             _h1SpareDragCell = -1;
             _h1SpareDragKind = -1;
+            if (pnlDisplay != null && pnlDisplay.Capture) pnlDisplay.Capture = false;
             try
             {
                 if (!moved && kind == 0)
@@ -27158,6 +27162,15 @@ for (int zr = 0; zr < 8; zr++)
                     bool sub = _h1VoiceTxSub && HeadlessSubRX.IsEnabled(_h1VoiceTxRx);
                     return (sub ? "SubRX" : "RX") + (_h1VoiceTxRx + 1).ToString();
                 }
+                // H1 (user 2026-12-12): with RX1 switched off the console keys RX2's VFOs
+                // (TXFreq falls back to VFO B/SubVFOB), so an RX1-off transmitter is named as
+                // the RX2 source even if a saved VFO A tick is still armed.
+                if (!_rx1Active && rx2_enabled)
+                {
+                    if (chkSubVFOBTX != null && chkSubVFOBTX.Checked)
+                        return (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFOB";
+                    return "RX2";
+                }
                 // H1 (user 2026-12-12): a SPLIT-only transmit sits on the sub VFO - SubVFOA or
                 // SubVFOB - because the sub receiver itself is switched off. Only name the sub
                 // receiver when that receiver is actually running.
@@ -32154,6 +32167,30 @@ for (int zr = 0; zr < 8; zr++)
         }
 
         // H1: publish the audio and transmit state to the display, which paints the windows with it.
+        // H1 (user 2026-12-12): the transmit tag must sit on the VFO the PTT really uses.
+        // With RX1 switched off the console keys RX2's VFOs - TXFreq falls back to VFO B /
+        // SubVFOB - even though the saved VFO A transmit tick can still be armed (a state
+        // restored from the tag record while RX1 is off). An A-side tick must not claim the
+        // tag then, otherwise a 40M RX1-off console reads "TRANSMIT RX1" while TX keys RX2.
+        private int H1EffectiveTxMask()
+        {
+            int tx = 0;
+            if (chkVFOATX != null && chkVFOATX.Checked) tx |= 1;
+            if (chkSubVFOATX != null && chkSubVFOATX.Checked) tx |= 2;
+            if (chkVFOBTX != null && chkVFOBTX.Checked) tx |= 4;
+            if (chkSubVFOBTX != null && chkSubVFOBTX.Checked) tx |= 8;
+            try
+            {
+                if (!_rx1Active && rx2_enabled)
+                {
+                    if ((tx & 12) != 0) tx &= 12;          // an RX2 tick owns the tag
+                    else if ((tx & 3) != 0) tx = 4;        // TXFreq fell back to VFO B
+                }
+            }
+            catch { }
+            return tx;
+        }
+
         private void H1RxWindowSync()
         {
             int audio = 0;
@@ -32162,11 +32199,7 @@ for (int zr = 0; zr < 8; zr++)
             if (rx2_enabled && chkVAC2MUT != null && !chkVAC2MUT.Checked && !chkRX2Mute.Checked) audio |= 4;
             if (rx2_enabled && chkSubRX2MUT != null && !chkSubRX2MUT.Checked && !chkRX2Mute.Checked) audio |= 8;
 
-            int tx = 0;
-            if (chkVFOATX != null && chkVFOATX.Checked) tx |= 1;
-            if (chkSubVFOATX != null && chkSubVFOATX.Checked) tx |= 2;
-            if (chkVFOBTX != null && chkVFOBTX.Checked) tx |= 4;
-            if (chkSubVFOBTX != null && chkSubVFOBTX.Checked) tx |= 8;
+            int tx = H1EffectiveTxMask();
 
             Display.H1RxAudioMask = audio;
             Display.H1RxTxMask = tx;
@@ -32183,6 +32216,8 @@ for (int zr = 0; zr < 8; zr++)
         private string _h1CrossBandTxBandName = "";
         private string _h1CrossBandRxBands = "";
         private string _h1CrossBandMismatch = "";
+        private string _h1CrossBandTxSourceName = "";
+        private bool _h1CrossBandTxFromTick = true;
         private bool _h1CrossBandUpdating = false;
 
         private string H1ShortBandName(double freq)
@@ -32197,15 +32232,96 @@ for (int zr = 0; zr < 8; zr++)
             catch { return ""; }
         }
 
+        // H1 (user 2026-12-12): the full window can transmit from a source that never appears
+        // in the four console ticks - a spare DDC voice TX (`_h1VoiceTxRx`, keyed through CI-V
+        // by H1VoiceTxMoxChanged) or a TCI digital slice (TxArbiter). With a spare selected the
+        // ticks are cleared, so reading TXFreq alone returned 0 and the band cue/status strip
+        // named no band at all. This resolver mirrors the keying paths.
+        private struct H1TxSourceInfo
+        {
+            public double FreqMHz;
+            public int Xvtr;
+            public string Name;
+            public bool FromTick;
+            public bool Valid;
+        }
+
+        private H1TxSourceInfo H1ResolveTxSourceInfo()
+        {
+            H1TxSourceInfo info = new H1TxSourceInfo();
+            info.Xvtr = tx_xvtr_index;
+            info.Name = H1TxSourceName();
+            info.FromTick = true;
+            try
+            {
+                int dig = TxArbiter.Instance.ActiveDigitalRx;
+                if (dig >= 0)
+                {
+                    double f = TxArbiter.Instance.ActiveDigitalFrequency;
+                    if (f <= 0.0)
+                    {
+                        HeadlessSlice dsl = HeadlessSliceManager.Instance.GetSlice(dig);
+                        if (dsl != null) f = dsl.FrequencyMHz;
+                    }
+                    if (f > 0.0)
+                    {
+                        info.FreqMHz = f;
+                        info.Xvtr = -1;
+                        info.Name = "RX" + (dig + 1).ToString();
+                        info.FromTick = false;
+                        info.Valid = true;
+                        return info;
+                    }
+                }
+                if (_h1VoiceTxRx >= 2 && _h1VoiceTxRx <= 7)
+                {
+                    HeadlessSlice sl = HeadlessSliceManager.Instance.GetSlice(_h1VoiceTxRx);
+                    if (sl != null)
+                    {
+                        double f = sl.FrequencyMHz;
+                        string nm = "RX" + (_h1VoiceTxRx + 1).ToString();
+                        if (_h1VoiceTxSub)
+                        {
+                            HeadlessSubRX.State sub = HeadlessSubRX.Get(_h1VoiceTxRx);
+                            if (sub.Enabled && sub.FreqHz > 0)
+                            {
+                                f = sub.FreqHz / 1e6;
+                                nm = "SubRX" + (_h1VoiceTxRx + 1).ToString();
+                            }
+                        }
+                        if (f > 0.0)
+                        {
+                            info.FreqMHz = f;
+                            info.Xvtr = -1;
+                            info.Name = nm;
+                            info.FromTick = false;
+                            info.Valid = true;
+                            return info;
+                        }
+                    }
+                }
+                double tf = TXFreq;
+                info.FreqMHz = tf;
+                info.Xvtr = tx_xvtr_index;
+                info.Name = H1TxSourceName();
+                info.FromTick = true;
+                info.Valid = tf > 0.0;
+                return info;
+            }
+            catch { return info; }
+        }
+
         private void H1UpdateCrossBandGuides(int audio, int tx)
         {
             if (_h1CrossBandUpdating) return;
             _h1CrossBandUpdating = true;
             try
             {
-                double txFreq = TXFreq;
-                Band txBand = BandByFreq(txFreq, tx_xvtr_index, current_region);
+                H1TxSourceInfo src = H1ResolveTxSourceInfo();
+                double txFreq = src.FreqMHz;
+                Band txBand = BandByFreq(txFreq, src.Xvtr, current_region);
                 string txName = H1ShortBandName(txFreq);
+                bool hasTx = src.Valid;
 
                 int cross = 0;
                 bool crossA = false, crossB = false;
@@ -32248,7 +32364,7 @@ for (int zr = 0; zr < 8; zr++)
                     if (nm.Length > 0 && !rxBands.Contains(nm))
                         rxBands += (rxBands.Length > 0 ? "/" : "") + nm;
 
-                    if (b != txBand)
+                    if (hasTx && b != txBand)
                     {
                         cross |= 1 << i;
                         if (nm.Length > 0 && !mismatch.Contains(nm))
@@ -32263,6 +32379,8 @@ for (int zr = 0; zr < 8; zr++)
                 _h1CrossBandSideA = crossA;
                 _h1CrossBandSideB = crossB;
                 _h1CrossBandTxBandName = txName;
+                _h1CrossBandTxSourceName = src.FromTick ? "" : src.Name;
+                _h1CrossBandTxFromTick = src.FromTick;
                 _h1CrossBandRxBands = rxBands;
                 _h1CrossBandMismatch = mismatch;
                 Display.H1CrossBandMask = cross;
@@ -32302,7 +32420,13 @@ for (int zr = 0; zr < 8; zr++)
                 if (m_lblCrossBand == null) H1CrossBandStatusInit();
                 if (m_lblCrossBand == null) return;
 
-                string text = "TX " + (_h1CrossBandTxBandName.Length > 0 ? _h1CrossBandTxBandName : "?")
+                // H1 (user 2026-12-12): a spare/digital transmit source is not visible in
+                // the four VFO rows, so the status strip names it. A tick source keeps the
+                // approved wording ("TX 40M · RX 40M/10M").
+                string txPart = (_h1CrossBandTxBandName.Length > 0 ? _h1CrossBandTxBandName : "?");
+                if (!_h1CrossBandTxFromTick && _h1CrossBandTxSourceName.Length > 0)
+                    txPart = _h1CrossBandTxSourceName + " " + txPart;
+                string text = "TX " + txPart
                     + " · RX " + (_h1CrossBandRxBands.Length > 0 ? _h1CrossBandRxBands : "-");
                 if (_h1CrossBandMask != 0)
                 {
@@ -32310,7 +32434,7 @@ for (int zr = 0; zr < 8; zr++)
                     m_lblCrossBand.BackColor = Color.Firebrick;
                     m_lblCrossBand.ForeColor = Color.White;
                     m_lblCrossBand.Font = new Font(statusStripMain.Font.FontFamily, statusStripMain.Font.Size, FontStyle.Bold);
-                    m_lblCrossBand.ToolTipText = "Cross band - transmitting on " + _h1CrossBandTxBandName
+                    m_lblCrossBand.ToolTipText = "Cross band - transmitting on " + txPart
                         + " while receiving on " + _h1CrossBandRxBands;
                 }
                 else
@@ -32376,6 +32500,8 @@ for (int zr = 0; zr < 8; zr++)
             m_bDraggingPanafallSplit = false;
             m_bDraggingNotch = false;
             m_bDraggingNotchBW = false;
+            _h1SpareDragCell = -1;      // H1 (user 2026-12-12): cell drag must not survive
+            _h1SpareDragKind = -1;
             if (pnlDisplay != null && pnlDisplay.Capture) pnlDisplay.Capture = false;
             H1Crumb("drag-state cleared");
         }
@@ -65909,6 +66035,14 @@ private void incrementMutliMeterDisplayModeRX2()
             {
                 rx1_sub_drag = false;
                 rx2_sub_drag = false;
+            }
+            // H1 (user 2026-12-12): a spare-cell drag released outside the panel left
+            // _h1SpareDragCell set; every new left press starts a fresh gesture.
+            if (e.Button == MouseButtons.Left && _h1SpareDragCell >= 0)
+            {
+                _h1SpareDragCell = -1;
+                _h1SpareDragKind = -1;
+                if (pnlDisplay != null && pnlDisplay.Capture) pnlDisplay.Capture = false;
             }
             H1SetZoomRowFromPoint(e.X, e.Y);
             // H1 (user 2026-11-21): the centre caption is the frequency-tuning surface; a press
