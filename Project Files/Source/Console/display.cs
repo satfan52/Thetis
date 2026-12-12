@@ -870,6 +870,23 @@ namespace Thetis
             drawStringDX2D(text, fontDX2d_tag, brush, x, y);
         }
 
+        // H1 (user 2026-12-12): the transmit window at a frequency that has no receiver window
+        // of its own - a SPLIT transmit sitting on one of the sub VFOs. Same visual language as
+        // the receiver windows: translucent passband fill, gold TX edges and a TX tag.
+        private static void H1DrawTxWindow(int left, int right, int W, int H, int rx, int top,
+            bool bottom, int nVerticalShift, bool bIsWaterfall)
+        {
+            int l = Math.Max(0, Math.Min(left, right));
+            int r = Math.Min(W, Math.Max(left, right));
+            if (r <= l) return;
+            drawFilterOverlayDX2D(m_bDX2_display_filter_brush, l, r, W, H, rx, top, bottom, nVerticalShift);
+            drawLineDX2D(m_bDX2_h1_tx_edge, l, nVerticalShift + top, l, nVerticalShift + top + H, 2);
+            drawLineDX2D(m_bDX2_h1_tx_edge, r, nVerticalShift + top, r, nVerticalShift + top + H, 2);
+            if (bIsWaterfall) return;   // tags belong on the panadapter only
+            H1DrawWindowTag("TX", m_bDX2_h1_tx_edge, l, r,
+                nVerticalShift + top + (Display.H1EightRows ? 56f : 9f));
+        }
+
         // H1: one receiver's window. idx selects the receiver, normal is the translucent brush the
         // window has always worn, solid the same colour at full opacity for a window in the audio path.
         private static void H1DrawRxWindow(int idx, int left, int right, int W, int H, int rx, int top,
@@ -10617,13 +10634,64 @@ namespace Thetis
                     {
                         drawFilterOverlayDX2D(m_bDX2_tx_filter_brush, filter_left_x, filter_right_x, W, H, rx, top, bottom, nVerticalShift);
                     }
-                    else if (draw_tx_filter)
+                    else if (draw_tx_filter && (h1_rx_tx_mask & 0x0F) == 0)
                     {
-                        if ((rx == 2 && _tx_on_vfob) || (rx == 1 && !(_tx_on_vfob && _rx2_enabled)))
+                        // H1 (user 2026-12-12): a transmit tick is armed, so the TX window itself
+                        // marks the transmit frequency (the receiver window's gold edge for a main
+                        // VFO, H1DrawTxWindow below for a SPLIT sub VFO). The old yellow TX-filter
+                        // pair on top of it was the duplicate the operator reported, so it is only
+                        // kept for the state with no transmit tick armed at all.
+                        bool h1PairDrawn = (rx == 2 && _tx_on_vfob) || (rx == 1 && !(_tx_on_vfob && _rx2_enabled));
+                        if (h1PairDrawn)
                         {
                             drawLineDX2D(m_bDX2_tx_filter_pen, filter_left_x, nVerticalShift + top, filter_left_x, nVerticalShift + H, tx_filter_pen.Width);
                             drawLineDX2D(m_bDX2_tx_filter_pen, filter_right_x, nVerticalShift + top, filter_right_x, nVerticalShift + H, tx_filter_pen.Width);
                         }
+                    }
+                }
+            }
+            // H1 (user 2026-12-12): ONE TX window per transmit frequency. A main-VFO tick is
+            // already marked by H1DrawRxWindow (gold edge + TX tag on that receiver's window).
+            // A SPLIT transmit sits on a sub VFO: when that sub receiver has no window of its
+            // own to mark, draw the window here at the sub frequency, with the passband the
+            // receiver currently hears - so every mode shows its own filter width, not the SSB
+            // transmit filter. Drawn outside the CW-mode gate below: CW needs its window too.
+            if (!local_mox)
+            {
+                bool h1SubTxTick = (rx == 1) ? (h1_rx_tx_mask & 2) != 0 : (h1_rx_tx_mask & 8) != 0;
+                bool h1SubWindowDrawn = (rx == 1) ? sub_rx1_enabled : sub_rx2_enabled;
+
+                // The panadapter pass owns this window: it is drawn on the spectrum only
+                // (never over the waterfall) and its drawn bounds are published for the
+                // console's drag/wheel hit tests - while the sub receiver is off this window
+                // stands in for the sub's own window, so grabbing it tunes the split TX
+                // frequency exactly like grabbing the sub window does when the sub runs.
+                if (!bIsWaterfall)
+                {
+                    if (h1SubTxTick && !h1SubWindowDrawn)
+                    {
+                        long h1TxOffset = (rx == 1) ? (vfoa_sub_hz - vfoa_hz) : (vfob_sub_hz - vfob_hz);
+                        int h1TxRit = (rx == 1 && !_rx1ClickDisplayCTUN) ? rit_hz : 0;
+                        int h1TxLeft = (int)((float)(filter_low - Low + xit_hz + h1TxOffset - h1TxRit) / width * W);
+                        int h1TxRight = (int)((float)(filter_high - Low + xit_hz + h1TxOffset - h1TxRit) / width * W);
+
+                        H1DrawTxWindow(h1TxLeft, h1TxRight, W, H, rx, top, bottom, nVerticalShift, false);
+                        if (rx == 1)
+                        {
+                            vfoa_sub_win_left = h1TxLeft;   // the console's drag / wheel bounds
+                            vfoa_sub_win_right = h1TxRight;
+                        }
+                        else
+                        {
+                            vfob_sub_win_left = h1TxLeft;   // the console's drag / wheel bounds
+                            vfob_sub_win_right = h1TxRight;
+                        }
+                    }
+                    else if (!h1SubWindowDrawn)
+                    {
+                        // nothing of the sub is drawn - do not leave a stale grab region behind
+                        if (rx == 1) { vfoa_sub_win_left = -1; vfoa_sub_win_right = -1; }
+                        else { vfob_sub_win_left = -1; vfob_sub_win_right = -1; }
                     }
                 }
             }

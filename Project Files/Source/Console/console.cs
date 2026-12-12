@@ -26975,8 +26975,12 @@ for (int zr = 0; zr < 8; zr++)
         {
             get
             {
-                if (chkSubVFOATX.Checked) return _sub_dsp_mode;
-                if (chkSubVFOBTX.Checked && rx2_enabled) return _sub2_dsp_mode;
+                // H1 (user 2026-12-12): a sub tick used as a SPLIT transmit with its sub
+                // receiver OFF transmits in the owning receiver's mode - the sub never sets the
+                // mode while it is not running, and the stale sub mode put the TX passband on the
+                // wrong sideband / width whatever mode the operator selected.
+                if (chkSubVFOATX.Checked) return chkEnableMultiRX.Checked ? _sub_dsp_mode : _rx1_dsp_mode;
+                if (chkSubVFOBTX.Checked && rx2_enabled) return (rx2_enabled && chkEnableMultiRX2.Checked) ? _sub2_dsp_mode : _rx2_dsp_mode;
                 if (chkVFOBTX.Checked && rx2_enabled) return _rx2_dsp_mode;
                 return _rx1_dsp_mode;
             }
@@ -26987,8 +26991,10 @@ for (int zr = 0; zr < 8; zr++)
             {
                 try
                 {
-                    if (chkSubVFOATX.Checked) { RadioDSPRX s = radio.GetDSPRX(0, 1); return Math.Abs(s.RXFilterHigh - s.RXFilterLow); }
-                    if (chkSubVFOBTX.Checked && rx2_enabled) { RadioDSPRX s = radio.GetDSPRX(1, 1); return Math.Abs(s.RXFilterHigh - s.RXFilterLow); }
+                    if (chkSubVFOATX.Checked && chkEnableMultiRX.Checked) { RadioDSPRX s = radio.GetDSPRX(0, 1); return Math.Abs(s.RXFilterHigh - s.RXFilterLow); }
+                    if (chkSubVFOATX.Checked) return Math.Abs(RX1FilterHigh - RX1FilterLow);
+                    if (chkSubVFOBTX.Checked && rx2_enabled && chkEnableMultiRX2.Checked) { RadioDSPRX s = radio.GetDSPRX(1, 1); return Math.Abs(s.RXFilterHigh - s.RXFilterLow); }
+                    if (chkSubVFOBTX.Checked && rx2_enabled) return Math.Abs(RX2FilterHigh - RX2FilterLow);
                     if (chkVFOBTX.Checked && rx2_enabled) return Math.Abs(RX2FilterHigh - RX2FilterLow);
                     return Math.Abs(RX1FilterHigh - RX1FilterLow);
                 }
@@ -28781,7 +28787,7 @@ for (int zr = 0; zr < 8; zr++)
         private void VFOBSubUpdate(double freq)
         {
             m_dVFOBSubFreq = Math.Round(freq, 6);
-            txtVFOBSub.Text = (rx2_enabled && chkEnableMultiRX2.Checked) ? freq.ToString("f6") : ""; // H1: emptied with RX2 off and while the sub is idle
+            txtVFOBSub.Text = (rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked)) ? freq.ToString("f6") : ""; // H1: emptied with RX2 off and while the sub is idle; shown while SPLIT carries the TX
             txtVFOBSub_LostFocus(this, EventArgs.Empty);
             recordSubMemory(2); // H1: the sub's frequency joins the band memory
             // H1: publish SubVFOB so a TRX 1 client follows the console's SubRX2
@@ -28791,7 +28797,10 @@ for (int zr = 0; zr < 8; zr++)
 
         public bool VFOBSubInUse
         {
-            get { return rx2_enabled && chkEnableMultiRX2.Checked; }
+            // H1 (user 2026-12-12): same rule as VFOASubInUse - an armed SPLIT also makes the
+            // sub VFO the transmit frequency, so SubVFO B keeps a real (non-placeholder) value
+            // when SubRX2 is off and the transmitter sits on it.
+            get { return rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked); }
         }
 
         private double m_dVFOBSubFreq = 0;
@@ -40266,7 +40275,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 // startup order that pushed a stale value must not leave a sub window
                 // stranded off screen.
                 if (chkEnableMultiRX.Checked) UpdateVFOASub();
-                if (rx2_enabled && chkEnableMultiRX2.Checked) UpdateVFOBSub();
+                if (rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked)) UpdateVFOBSub();
 
                 // H1 (user 2026-11-21): the stored sub frequencies are authoritative on start-up.
                 // A restore-order pass could synthesise an edge position from a placeholder sub
@@ -44139,12 +44148,14 @@ private readonly int[] _h1BaseFftSize = new int[8];
 
                 // H1 (user 2026-10-05): overlap with the display, matching the drag grab - a window
                 // pushed against the left edge keeps its wheel tuning over the part that is visible.
-                if (!rx2Half && chkEnableMultiRX.Checked &&
+                // H1 (user 2026-12-12): the SPLIT TX window stands in for the sub's window while
+                // the sub receiver is off, so the wheel over it tunes the split TX frequency.
+                if (!rx2Half && (chkEnableMultiRX.Checked || (chkVFOSplit.Checked && chkSubVFOATX.Checked)) &&
                     Display.VFOASubWindowRight > Display.VFOASubWindowLeft && Display.VFOASubWindowRight > 0 && Display.VFOASubWindowLeft < pnlDisplay.Width &&
                     dx > Display.VFOASubWindowLeft - 3 && dx < Display.VFOASubWindowRight + 3)
                     return TuneLocation.VFOASubWindow;
 
-                if (rx2Half && chkEnableMultiRX2.Checked &&
+                if (rx2Half && (chkEnableMultiRX2.Checked || (chkVFOSplit.Checked && chkSubVFOBTX.Checked)) &&
                     Display.VFOBSubWindowRight > Display.VFOBSubWindowLeft && Display.VFOBSubWindowRight > 0 && Display.VFOBSubWindowLeft < pnlDisplay.Width &&
                     dx > Display.VFOBSubWindowLeft - 3 && dx < Display.VFOBSubWindowRight + 3)
                     return TuneLocation.VFOBSubWindow;
@@ -45700,7 +45711,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
             m_nVFOBSubCommitDepth++;
             try
             {
-                if (!rx2_enabled || !chkEnableMultiRX2.Checked) return;
+                if (!rx2_enabled || (!chkEnableMultiRX2.Checked && !chkVFOSplit.Checked)) return;
                 if (txtVFOBSub.Text == "." || string.IsNullOrEmpty(txtVFOBSub.Text))
                 {
                     VFOBSubFreq = H2SubDefaultFrequency(VFOBFreq, true);
@@ -49923,7 +49934,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
         {
             if (txtVFOBSub == null) return;
 
-            bool sub_row_active = rx2_enabled && chkEnableMultiRX2.Checked;
+            bool sub_row_active = rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked);
 
             // H1: the sub rows' digits take the size of the RX digits while the sub is
             // live, the idle size otherwise, so the two sub rows present identically and
@@ -49988,10 +49999,18 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     // database from before the tick world - supply the classic choice.
                     if (!initializing && _bOldVFOSplit != chkVFOSplit.Checked)
                     {
+                        // H1 (user 2026-12-12): SPLIT moves the transmitter onto the SUB VFO of
+                        // the side that holds the TX tag - SubVFOA for an RX1 transmit, SubVFOB
+                        // for an RX2 transmit (the RX1/SubRX1 pattern applied to RX2). The old
+                        // code always armed SubVFOA, so pressing SPLT with the tag on RX2 parked
+                        // the TX window back in the RX1 panadapter.
+                        bool h1SplitFromB = chkVFOBTX.Checked || chkSubVFOBTX.Checked;
                         if (chkVFOATX.Checked) chkVFOATX.Checked = false;
                         if (chkVFOBTX.Checked) chkVFOBTX.Checked = false;
                         if (chkSubVFOBTX.Checked) chkSubVFOBTX.Checked = false;
-                        chkSubVFOATX.Checked = true;
+                        if (chkSubVFOATX.Checked) chkSubVFOATX.Checked = false;
+                        if (h1SplitFromB && rx2_enabled) chkSubVFOBTX.Checked = true;
+                        else chkSubVFOATX.Checked = true;
                     }
                     else if (!chkVFOATX.Checked && !chkVFOBTX.Checked && !chkSubVFOATX.Checked && !chkSubVFOBTX.Checked)
                     {
@@ -50000,9 +50019,14 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 }
                 else
                 {
-                    chkSubVFOATX.Checked = false;
-                    chkSubVFOBTX.Checked = false;
-                    chkVFOATX.Checked = true;
+                    // H1 (user 2026-12-12): releasing SPLT returns the TX tag to the MAIN VFO of
+                    // the side it came from - SubVFOA -> VFO A, SubVFOB -> VFO B. The old code
+                    // always returned to VFO A and lost an RX2 split.
+                    bool h1WasSplitB = chkSubVFOBTX.Checked;
+                    if (chkSubVFOATX.Checked) chkSubVFOATX.Checked = false;
+                    if (chkSubVFOBTX.Checked) chkSubVFOBTX.Checked = false;
+                    if (h1WasSplitB && rx2_enabled) chkVFOBTX.Checked = true;
+                    else chkVFOATX.Checked = true;
                 }
                 _bUpdatingTxTicks = false;
                 showTxSelection();
@@ -50044,9 +50068,22 @@ private readonly int[] _h1BaseFftSize = new int[8];
             SetQuickSplit();
             //
 
+            // H1 (user 2026-12-12): the display draws the SPLIT TX window from its own copy of
+            // the sub frequency; push the armed split frequency here so the window is drawn where
+            // the console's drag hit test expects it even while that sub receiver is off.
+            if (chkVFOSplit.Checked)
+            {
+                if (chkSubVFOATX.Checked) Display.VFOASub = (long)(VFOASubFreq * 1e6);
+                if (chkSubVFOBTX.Checked) Display.VFOBSub = (long)(VFOBSubFreq * 1e6);
+            }
+
             if (rx2_enabled)
             {
                 UpdateVFOASub();
+                // H1 (user 2026-12-12): the SubVFO B row carries the RX2 split transmit frequency
+                // while SPLT is on (SubVFOA's row has always done this for RX1); refresh it here
+                // so pressing SPLT shows/clears the frequency instead of leaving the row empty.
+                UpdateVFOBSub();
                 if (!chkVFOSplit.Checked)
                     txtVFOAFreq_LostFocus(this, EventArgs.Empty);
             }
@@ -55118,7 +55155,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
         {
             if (_bUpdatingTxTicks) return;
 
-            bool wantSplit = chkSubVFOATX.Checked || chkVFOBTX.Checked || chkSubVFOBTX.Checked;
+            // H1 (user 2026-12-12): SPLT means the transmitter sits on a SUB VFO. The VFO B
+            // tick is RX2's own receiver now, so transmitting there is not a split and must
+            // leave SPLT off - that is the RX2 baseline (TX tag on RX2, SPLT off). Only the two
+            // sub ticks light SPLT.
+            bool wantSplit = chkSubVFOATX.Checked || chkSubVFOBTX.Checked;
             if (chkVFOSplit.Checked != wantSplit)
             {
                 _bUpdatingTxTicks = true;
@@ -55131,8 +55172,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
         // the idle placeholder (-999.999) must never reach the transmit chain.
         private void updateSubVFOBTxTick()
         {
-            chkSubVFOBTX.Enabled = VFOBSubInUse;
-            if (!VFOBSubInUse && chkSubVFOBTX.Checked)
+            // H1 (user 2026-12-12): SubVFO B also carries a SPLIT transmit when SubRX2 is
+            // off, the same way SubVFO A does for RX1 - an armed SPLIT keeps the tick usable.
+            bool h1SubBTickUsable = VFOBSubInUse || chkVFOSplit.Checked;
+            chkSubVFOBTX.Enabled = h1SubBTickUsable;
+            if (!h1SubBTickUsable && chkSubVFOBTX.Checked)
             {
                 _bUpdatingTxTicks = true;
                 chkSubVFOBTX.Checked = false;
@@ -55183,7 +55227,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
             if (chkSubVFOBTX.Focused && !chkSubVFOBTX.Checked) chkSubVFOBTX.Checked = true;
             if (_bUpdatingTxTicks) return;
 
-            if (chkSubVFOBTX.Checked && !VFOBSubInUse)
+            if (chkSubVFOBTX.Checked && !VFOBSubInUse && !chkVFOSplit.Checked)
             {
                 chkSubVFOBTX.Checked = false; // SubVFOB cannot carry transmit while it is not running
                 return;
@@ -65919,6 +65963,47 @@ private void incrementMutliMeterDisplayModeRX2()
                                 return;
                             }
                         }
+                    }
+
+                    // H1 (user 2026-12-12): the SPLIT TX window stands in for the sub receiver's
+                    // window while that sub is OFF, and it must be drag-tuned (the split transmit
+                    // frequency) exactly like the sub window is when the sub runs. It has to claim
+                    // the click before the CTUN/click-tune path - that path runs with CTUN on and
+                    // swallowed the drag, which read as the window being locked. The whole window is
+                    // the frequency grab: its width is the receiver's mode filter, not a sub filter.
+                    if (bOverRX1 && !chkEnableMultiRX.Checked && chkVFOSplit.Checked && chkSubVFOATX.Checked &&
+                        !_mox && !gridminmaxadjust && !gridmaxadjust && !agc_knee_drag && !agc_hang_drag &&
+                        (Display.CurrentDisplayMode == DisplayMode.PANADAPTER ||
+                         Display.CurrentDisplayMode == DisplayMode.WATERFALL ||
+                         Display.CurrentDisplayMode == DisplayMode.PANAFALL ||
+                         Display.CurrentDisplayMode == DisplayMode.PANASCOPE) &&
+                        Display.VFOASubWindowRight > Display.VFOASubWindowLeft &&
+                        Display.VFOASubWindowRight > 0 && Display.VFOASubWindowLeft < pnlDisplay.Width &&
+                        e.X > Display.VFOASubWindowLeft - 3 && e.X < Display.VFOASubWindowRight + 3 &&
+                        (!rx2_enabled || !H1Rx2Half(e.X, e.Y)))
+                    {
+                        H1SpacePttTrace("subdrag: GRAB split TX window RX1 x=" + e.X);
+                        sub_drag_last_x = e.X;
+                        sub_drag_start_freq = VFOASubFreq;
+                        rx1_sub_drag = true;
+                        return;
+                    }
+
+                    if (bOverRX2 && rx2_enabled && !chkEnableMultiRX2.Checked && chkVFOSplit.Checked && chkSubVFOBTX.Checked &&
+                        !_mox && !gridminmaxadjust && !gridmaxadjust && !agc_knee_drag && !agc_hang_drag &&
+                        (Display.CurrentDisplayMode == DisplayMode.PANADAPTER ||
+                         Display.CurrentDisplayMode == DisplayMode.WATERFALL ||
+                         Display.CurrentDisplayMode == DisplayMode.PANAFALL ||
+                         Display.CurrentDisplayMode == DisplayMode.PANASCOPE) &&
+                        Display.VFOBSubWindowRight > Display.VFOBSubWindowLeft &&
+                        Display.VFOBSubWindowRight > 0 && Display.VFOBSubWindowLeft < pnlDisplay.Width &&
+                        e.X > Display.VFOBSubWindowLeft - 3 && e.X < Display.VFOBSubWindowRight + 3)
+                    {
+                        H1SpacePttTrace("subdrag: GRAB split TX window RX2 x=" + e.X);
+                        sub_drag_last_x = e.X;
+                        rx2_sub_drag_start_freq = VFOBSubFreq;
+                        rx2_sub_drag = true;
+                        return;
                     }
 
                     if (Display.HightlightFilterEdgeRX1 == 0 && Display.HightlightFilterEdgeRX2 == 0 &&

@@ -389,6 +389,116 @@ to 15m there, and exiting: the normal-view 15m pill is blue.
   TUN pill is present at the bottom centre.
 
 
+## Normal-view TX window: one marker per transmit frequency (2026-12-12)
+
+The operator reported three connected display faults in the normal view (both
+receivers on, SubRX off):
+
+1. TX tag on RX1 with SPLT off showed **two** sets of yellow verticals (the H1
+   receiver-window gold edge pair plus the legacy yellow TX-filter pair), where
+   RX2 showed one.
+2. With SPLT on and SubRX off, the yellow pair was only right in LSB/USB. In CW
+   it did not appear, and in AM/SAM/DSB/DIG it had the SSB transmit-filter width
+   and sideband instead of the mode's filter, because the split transmit ran in
+   the stale sub-receiver mode (the sub is off) and the pair was drawn from
+   `tx_filter_low/high` (the TX profile, 2.9 kHz) rather than the mode's filter.
+3. With the TX tag on RX2, pressing SPLT armed **SubVFOA** and put the pair in
+   the RX1 panadapter. The RX1/SubRX1 pattern was never implemented for RX2's
+   SubVFO B.
+
+What changed:
+
+- **One TX window per transmit frequency.** A main-VFO tick is already marked by
+  `H1DrawRxWindow` (gold edge + TX tag on that receiver's window). A SPLIT
+  transmit sits on a sub VFO that has no receiver window of its own, so the same
+  window is now drawn there by `H1DrawTxWindow`: translucent passband fill, gold
+  edges, TX tag. It uses the receiver's **current-mode filter** (`filter_low/
+  filter_high`), so every mode shows its own width, and it is drawn outside the
+  CW gate so CW gets a window too. When the sub receiver is ON its own window
+  already carries the TX marking, so no second window is drawn.
+- The legacy yellow TX-filter pair (`DrawTXFilter` / "TX FL") is now only drawn
+  when **no transmit tick is armed**; with a tick armed it duplicated the window
+  and showed the SSB TX profile in every mode. (During MOX the TX passband fill
+  is unchanged.)
+- **SPLT arms the sub VFO of the TX tag's side**: VFO A -> SubVFOA,
+  VFO B (RX2) -> SubVFOB. Releasing SPLT returns the tag to that side's main VFO
+  (SubVFOA -> VFO A, SubVFOB -> VFO B). Before, it always armed/returned to the
+  RX1 side.
+- **The VFO B tick is RX2's own receiver, so it no longer lights SPLT.** That
+  makes the operator's RX2 baseline reachable: TX tag on RX2 + SPLT off, then
+  SPLT moves the tag to SubVFOB. Only the two sub ticks light SPLT now.
+- **SubVFO B got the split-TX treatment SubVFO A already had**: `VFOBSubInUse`
+  also counts an armed SPLIT (so the frequency is real, not the -999.999 idle
+  placeholder), the SubVFOB tick is usable while SPLT is on even with SubRX2 off,
+  the SubVFO B row shows and accepts the split frequency, and the TX source
+  **mode/filter follows the owning receiver** when the sub is off (a sub tick
+  used as a split transmit no longer runs the stale sub mode - this is what put
+  the TX passband on the wrong sideband in DIGI/CW).
+
+Verified on the running console (build from this tree, deployed, no crash dumps):
+
+- RX1, SPLT off, TX tag on RX1: exactly one marker set - the RX1 window's gold
+  edges + TX tag (`gold.win0 l=1088 r=1147`); no yellow pair anywhere.
+- RX2, SPLT off, TX tag on RX2: one marker set, gold edges on the RX2 window
+  (`gold.win2 l=531 r=555`); SPLT button stays dark in this state.
+- Pressing SPLT with the tag on RX2: the tick moves to SubVFO B, SPLT lights, and
+  the TX window is drawn in the **RX2 panadapter** at SubVFO B with the TX tag
+  (`txwin2 x=866..890` = SubVFOB 7.14755, USB filter 283..2983). Pressing SPLT
+  again returns the tag to VFO B.
+- Pressing SPLT with the tag on RX1: tick moves to SubVFO A and the window is
+  drawn in the RX1 panadapter at SubVFO A with the mode's filter width in every
+  mode walked: USB `100..2900`, LSB `-2800..-100`, CWU/CWL `575..625` (the 50 Hz
+  CW filter, PB 50 Hz), AM `-5000..5000`, SAM `-6000..6000`, DSB `-3300..3300`,
+  DIGU `1000..2000`, DIGL `-2710..-1710`. CW shows the window too (it used to be
+  skipped entirely).
+- With SubRX1/SubRX2 ON, the split TX window is the sub's own window and carries
+  the gold edges/TX tag; no duplicate window is drawn.
+- The console's CI-V trace confirms the transmit mode follows the receiver with
+  the split sub off: `TXMODE USB/LSB/CWU/CWL/AM/SAM/DSB/DIGU/DIGL` after each RX1
+  mode change (`civ_split.log`). CI-V `IsSplitRequired` already treats a VFO B /
+  SubVFOB transmit as split, so the rig side needs no change.
+
+Only the operator can confirm on the air that the IC-7100 keys on the displayed
+split frequency in the selected mode; the console-side state and TX mode are
+verified above.
+
+### Follow-up (same day, after the first test): the split window as a grabbed window
+
+The first test build still failed two things the operator reported:
+
+- The SPLIT TX window could not be drag-tuned with CTUN on ("locked"), and it
+  was drawn over the waterfall as well as the spectrum.
+- With the tag on RX2 and SubRX2 off, pressing SPLT left the SubVFO B row empty
+  (RX1's SubVFOA row shows its split TX frequency in the same situation).
+
+Fixes:
+
+- The split TX window is drawn on the **panadapter pass only** - it is a tuning
+  window, not a signal overlay, so it no longer appears over the waterfall. The
+  draw site publishes its drawn bounds into the same bounds the sub windows use
+  (`VFOASubWindowLeft/Right`, `VFOBSubWindowLeft/Right`), and the console's drag
+  and wheel hit tests accept them while SPLT is on and that sub receiver is off.
+  A drag claims the click **before** the CTUN/click-tune path (that path was
+  swallowing the drag, which read as a locked window), and tunes the split
+  transmit frequency exactly like the sub window drag does.
+- The split handler now pushes the armed split frequency into the display's own
+  copies (`Display.VFOASub` / `Display.VFOBSub`) so the window is drawn where the
+  hit test expects it while the sub receiver is off.
+- The SubVFO B row shows the RX2 split transmit frequency: `UpdateVFOBSub()` runs
+  when SPLT changes, `VFOBSubUpdate` keeps the row text while SPLT carries the
+  TX, and the row is active whenever `VFOBSubInUse` (SPLIT included).
+
+Verified on the clean build with CTUN ON on both receivers, SubRX1/SubRX2 off:
+
+- RX1 SPLT: TX window drawn at SubVFOA; drag +120 px moved it +120 px (SubVFOA
+  7.070537 -> 7.083978), console trace `subdrag: GRAB split TX window RX1`.
+- RX2 SPLT: TX window drawn at SubVFO B in the RX2 panadapter; drag -120 px moved
+  it -120 px (SubVFO B 7.147550 -> 7.134109), trace `GRAB split TX window RX2`.
+- The window's gold edges span only the spectrum pane; the waterfall columns at
+  the same x carry no window edge or fill.
+- RX2 SPLT: the SubVFO B row reads `7.147 550` with the SubVFB TX tick red - the
+  RX1/SubVFOA behaviour the operator asked for.
+
 ## Limits
 
 - The 1–64 scale is the H2 full-window scale: 64× is the deepest span the H1 cell floor allows
