@@ -13114,7 +13114,6 @@ for (int r = 0; r < 8; r++)
                         TxArbiter.Instance.UpdateDigitalTxFrequency(row, f);
                     H1SpacePttTrace("h1cf: wheel DDC" + (row + 1) + " digit=" + digit + " -> " + f.ToString("f6"));
                 }
-                H1CellCaptionKeepSubOffsets();
             }
             catch { }
         }
@@ -13176,8 +13175,7 @@ for (int r = 0; r < 8; r++)
                         TxArbiter.Instance.UpdateDigitalTxFrequency(row, Math.Round(freq, 6));
                 }
                 H1SpacePttTrace("h1cf: set DDC" + (row + 1) + " -> " + freq.ToString("f6"));
-                H1CellCaptionKeepSubOffsets();
-            }
+                }
             catch { }
         }
 
@@ -69330,7 +69328,8 @@ private void incrementMutliMeterDisplayModeRX2()
                 if (_h1FullScreenPanafall && pnlDisplay != null)
                 {
                     int h1cfRow;
-                    if (Display.H1CellCaptionRow(e.X, e.Y, out h1cfRow))
+                    if (Display.H1CellCaptionRow(e.X, e.Y, out h1cfRow)
+                        || Display.H1CellSecondCaptionRow(e.X, e.Y, out h1cfRow))
                         next_cursor = H1CaptionCursor();
                     int h1ce = H1CellRowAt(e.X, e.Y);
                     if (h1ce >= 2)

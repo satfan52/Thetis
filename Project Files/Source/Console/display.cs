@@ -6936,14 +6936,14 @@ namespace Thetis
                 int y0 = 0;                     // local to the cell; the render transform places it
                 // H2 item 3: the second readout needs a line below the first; only that
                 // cell's spectrum shrinks (all eight cells use this same path).
-                int h1cap2 = string.IsNullOrEmpty(H1CellSecondText[r]) ? 0 : 18;
+                int h1cap2 = string.IsNullOrEmpty(H1CellSecondText[r]) ? 0 : 32;
                 int h1specH = specH - h1cap2;
                 if (h1specH < 40) h1specH = specH;
-                int wfY = h1specH;
-                int hWf = Math.Min(wfH, rowH - h1specH - 1);
+                int wfY = specH;
+                int hWf = Math.Min(wfH, rowH - specH - 1);
                 if (hWf <= 0) continue;
                 Matrix3x2 h1was = _d2dRenderTarget.Transform;
-                _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
+                _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs + h1cap2);
 
                 // H1 (user 2026-11-21): this row's own dBm range. The console publishes the
                 // band's configured scale (or the operator's manual override for this DDC).
@@ -7097,14 +7097,24 @@ namespace Thetis
                 // its own dB (vertical) and frequency (horizontal) scales. They use the same mappings
                 // as the trace (grid max at the top, span down to h1specH-16) and the cell's own span,
                 // so the numbers sit on the content and line up with the tuning windows.
-                H1DrawCellScales(cellW, h1specH, h1Low, h1High, centre, grid_max, grid_min, 0);
-                H1DrawCellSMeter(r);
+                H1DrawCellScales(cellW, h1specH, h1Low, h1High, centre, grid_max, grid_min, 0,
+                    0);
+                {
+                    // H2 item 3: the S-meter belongs to the cell's top row and must not move
+                    // down with the shifted signal pane.
+                    Matrix3x2 h1smWas = _d2dRenderTarget.Transform;
+                    _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
+                    H1DrawCellSMeter(r);
+                    _d2dRenderTarget.Transform = h1smWas;
+                }
 
                 // H1 (user 2026-11-21): the centre caption is the cell's tuning readout - draw it
                 // last (over the grid lines and the meter bed), in the bright caption brush with
                 // the bold face, and inset from the frame so the digits never touch the border.
                 // The console's caption hit-test measures the same font and inset
                 // (H1CellCaptionHit/H1CellCentreFont).
+                Matrix3x2 h1capWas = _d2dRenderTarget.Transform;
+                _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
                 string h1cfText = H1CellCentreText(r);   // the tuning readout, not the display centre
                 bool h1cfTx = H1CellTxActive && H1CellTx[r];
                 SharpDX.Direct2D1.Brush h1cfBrush = h1cfTx && m_bDX2_Red != null
@@ -7120,14 +7130,15 @@ namespace Thetis
                     if (!string.IsNullOrEmpty(h1s2) && h1cfFont != null)
                     {
                         SharpDX.Direct2D1.Brush h1s2b = H1CellSecondKind[r] == 1
-                            ? m_bDX2_sub_rx_filter_brush
+                            ? (m_bDX2_sub_rx_filter_brush_solid != null
+                                ? m_bDX2_sub_rx_filter_brush_solid : m_bDX2_sub_rx_filter_brush)
                             : (m_bDX2_h1_tx_edge != null ? m_bDX2_h1_tx_edge : h1cfBrush);
                         if (h1s2b != null)
                         {
                             // small marker in the left margin: the second readout is a
                             // separately tunable line (same colour as its digits)
-                            drawFillRectangleDX2D(h1s2b, H1_CF_CAPTION_X - 5,
-                                y0 + H1_CF_CAPTION_TOP + 19, 3, 11);
+                            drawFillRectangleDX2D(h1s2b, 1,
+                                y0 + H1_CF_CAPTION_TOP + 21, 1, 9);
                             drawStringDX2D(h1s2, h1cfFont, h1s2b, H1_CF_CAPTION_X,
                                 y0 + H1_CF_CAPTION_TOP + 17);
                         }
@@ -7146,6 +7157,7 @@ namespace Thetis
                     }
                 }
 
+                _d2dRenderTarget.Transform = h1capWas;
                 // waterfall: colour the new line, scroll the bitmap down one row, draw it
                 if (hasWf && wfData != null && _h1rowWfBmp[r] != null && hWf == wfH)
                 {
@@ -7392,6 +7404,7 @@ namespace Thetis
                 // waterfall cannot paint over it. The old frame used the semi-transparent trace brush,
                 // which vanished against the waterfall; this one is a solid dark band with a light
                 // inner line, and the 2 px inset leaves a gutter between neighbouring cells.
+                _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
                 H1DrawCellFrame(cellW, rowH);
 
                 _d2dRenderTarget.Transform = h1was;
@@ -7451,7 +7464,7 @@ namespace Thetis
         // H1 (user 2026-11-09): per-cell dB (vertical) and frequency (horizontal) scales for the
         // eight-DDC view. Drawn under the cell's render transform, so coordinates are cell-local.
         private static void H1DrawCellScales(int cellW, int specH, int low, int high, double centreMhz,
-            int gridMax, int gridMin, int labelInset)
+            int gridMax, int gridMin, int labelInset, int topInset = 0)
         {
             if (cellW < 120 || specH < 48) return;
             int range = high - low;
@@ -7459,6 +7472,9 @@ namespace Thetis
             if (range <= 0 || dbRange <= 0) return;
             if (m_bDX2_grid_text_brush == null) return;
 
+            if (topInset < 0) topInset = 0;
+            int usable = specH - 16 - topInset;
+            if (usable < 24) { topInset = 0; usable = specH - 16; }
             int traceBottom = specH - 16;   // the trace's own bottom margin
             int labelY = specH - 13;        // frequency labels sit in the bottom margin
 
@@ -7466,11 +7482,13 @@ namespace Thetis
             int dbStep = dbRange >= 70 ? 10 : (dbRange >= 35 ? 5 : 2);
             for (int db = gridMax - dbStep; db > gridMin; db -= dbStep)
             {
-                int y = (int)((double)(gridMax - db) / dbRange * (specH - 16));
-                if (y <= 8 || y > traceBottom) continue;
+                int y = topInset + (int)((double)(gridMax - db) / dbRange * usable);
+                if (y <= topInset || y > traceBottom) continue;
                 if (m_bDX2_hgrid_pen != null)
                     drawLineDX2D(m_bDX2_hgrid_pen, 0, y, cellW, y, 1);
-                if (y >= 26)   // leave the top to the cells centre caption
+                // H2: a cell with a second readout keeps its dB scale but starts it below
+                // the two readouts, so the readouts stay readable and the scale shortened.
+                if (y >= topInset + 14)
                     drawStringDX2D(db.ToString(), fontDX2d_font9, m_bDX2_grid_text_brush, 3 + labelInset, y - 8);
             }
 
@@ -7527,6 +7545,13 @@ namespace Thetis
         }
 
         // row: cell 0..7; digit: power of ten of the digit under the pointer (0 = 1 Hz .. 7 = 10 MHz)
+        // H2 item 3: row-only test for the second caption (cursor shape, double-click).
+        public static bool H1CellSecondCaptionRow(int x, int y, out int row)
+        {
+            int digit;
+            return H1CellSecondCaptionHit(x, y, out row, out digit);
+        }
+
         // H2 item 3: the second readout sits one line below the first; reuse the first
         // caption's digit geometry (same font/format) with the row offset.
         public static bool H1CellSecondCaptionHit(int x, int y, out int row, out int digit)
