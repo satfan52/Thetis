@@ -357,7 +357,7 @@ Suggested order:
     wiring is lost when the RX1 on/off toggle rebuilds the display controls, so the
     full-window toggle has to be re-armed by restarting the console after switching
     RX1 on/off. Worth a separate fix.
-- **Phase 2 (A1+A2) - done, tested, uncommitted (deployed `16a621e5f6c3b092`):**
+- **Phase 2 (A1+A2) - done, tested, committed `d7e71cf` (deployed `16a621e5f6c3b092`):**
   - a spare cell's sub VFO can be the transmit VFO while its sub receiver is off. The
     state is entered/left with the approved Shift+click on that cell's SUB pill (the
     approved tooltip was added); the stored sub frequency is re-clamped into the cell
@@ -381,5 +381,21 @@ Suggested order:
     re-clamps the marker and the caption band (and back to 10M); DEC2 names
     `SubRX3`/`SubVFO3`; a second Shift+click restores the saved transmit tick; no crash
     dumps.
-- **Next:** A3 + A4 + A5 (spectrum-only crosshair, its drag/wheel interaction, and the
-  sub-clamp re-apply on cell retune/zoom). A6/A7 and the cell cross-band visuals follow.
+- **Phase 3 (A3+A4+A5) - done, tested (deployed `aaea1a3da3af2c17`):**
+  the TX-only sub VFO window is the full-window SPLIT crosshair: it wears the cell's
+  own current-mode filter, is drawn on the spectrum pane only (DEC3), carries the gold
+  edge and TX tag, and the hit test gives it the gesture when the pointer is inside it
+  (it is drawn over the main window). The body drag and the wheel tune the sub VFO
+  (clamped), a click without movement tunes to the pointer, and the clamp uses the
+  cell's filter rather than the dormant sub's stored one; the 150 ms cell publish
+  re-applies it on retune/zoom/pan/mode change.
+  Tested on the deployed build: window published at 490..506 in the 10M cell and gold
+  edges found in the spectrum rows only (161 spec vs 10 waterfall pixels); body drag
+  = kind 4, window moved 490..506 -> 541..557 and the sub frequency 28.405000 ->
+  28.414459; wheel moved it again; dragged to the right edge it clamped at 923..939
+  inside the cell and stayed spectrum-only; the caption stayed `TRANSMIT SubVFO3 · 10M`
+  and releasing restored the saved tick; no crash dumps.
+- **Next:** A6 (TX DSP mode/filter follow for the spare source), C2/C3 (cross-band
+  detection and red `RX≠` markers for the full-window cells), D4 (keyed TX passband in
+  the cells), the DEC5 caption-row marker (after the red-confusion check) and the F4
+  affordance.

@@ -269,11 +269,26 @@ namespace Thetis
             }
         }
 
+        // H2 A3/A5: a TX-only sub VFO window (the sub receiver is off) uses the CELL's own
+        // current-mode filter, exactly like a SPLIT transmit on RX1/RX2. The clamp must use
+        // that filter, not the dormant sub's stored one.
+        public static void SetTxFreq(int rx, long hz, int filterLow, int filterHigh)
+        {
+            SetFreqInternal(rx, hz, filterLow, filterHigh, true);
+        }
+
         private static void SetFreqInternal(int rx, long hz)
+        {
+            SetFreqInternal(rx, hz, 0, 0, false);
+        }
+
+        private static void SetFreqInternal(int rx, long hz, int filterLow, int filterHigh, bool overrideFilter)
         {
             if (hz <= 0 || !cmaster.IsRadioCreated) return;
             var st = Get(rx);
-            NormalizeFilterForMode(st);
+            if (!overrideFilter) NormalizeFilterForMode(st);
+            int fLow = overrideFilter ? filterLow : st.FilterLow;
+            int fHigh = overrideFilter ? filterHigh : st.FilterHigh;
             double main = MainHz(rx);                  // DDC centre (Hz)
             double offset = hz - main;                 // signed offset from DDC centre
             // H1: the passband edge is the real DDC rate's Nyquist - Thetis can run
@@ -294,15 +309,15 @@ namespace Thetis
             // Filter-aware passband edges: the carrier may reach the edge only where its
             // passband does not extend past it (USB sits above the carrier, LSB below,
             // AM/SAM/NFM symmetric), exactly the SubPositionUsable rule of SubRX1/2.
-            double upper = clampHigh - (double)st.FilterHigh - H2SubEdgeGuardHz;
-            double lower = clampLow - (double)st.FilterLow + H2SubEdgeGuardHz;
+            double upper = clampHigh - (double)fHigh - H2SubEdgeGuardHz;
+            double lower = clampLow - (double)fLow + H2SubEdgeGuardHz;
             double raw = offset;
             if (upper < lower)
             {
                 // A deeply zoomed cell can be narrower than the sub's own passband. Neither edge
                 // is reachable then; centre the window in the visible span instead of letting a
                 // one-sided clamp pick an arbitrary side.
-                offset = (clampLow + clampHigh) * 0.5 - (st.FilterLow + st.FilterHigh) * 0.5;
+                offset = (clampLow + clampHigh) * 0.5 - (fLow + fHigh) * 0.5;
             }
             else
             {
@@ -310,7 +325,7 @@ namespace Thetis
                 if (offset < lower) offset = lower;
             }
             if (Math.Abs(raw - offset) > 0.5)
-                TciLog.Log($"[SubFreq] rx{rx} req={hz} main={main:0} filt={st.FilterLow}/{st.FilterHigh} off={raw:0} -> {offset:0} (span={clampLow:0}..{clampHigh:0} up={upper:0} lo={lower:0})");
+                TciLog.Log($"[SubFreq] rx{rx} req={hz} main={main:0} filt={fLow}/{fHigh} off={raw:0} -> {offset:0} (span={clampLow:0}..{clampHigh:0} up={upper:0} lo={lower:0})");
             // Thetis convention (txtVFOBFreq handler): RXOsc_sub = -(fB - fA) and
             // RadioDSPRX applies SetRXAShiftFreq(-RXOsc) => effective shift = +(fB - fA).
             // We drive SetRXAShiftFreq directly, so pass the offset itself.

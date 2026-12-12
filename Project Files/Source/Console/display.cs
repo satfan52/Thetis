@@ -7301,7 +7301,7 @@ namespace Thetis
                 {
                     // H1 (M1 step 3): the six spare DDC cells draw their own
                     // slice windows from the state the console publishes.
-                    H1DrawSpareCellWindow(r, h1Low, h1High, cellW, rowH);
+                    H1DrawSpareCellWindow(r, h1Low, h1High, cellW, rowH, specH);
                 }
                 // H1 (user 2026-11-03): the window centre cross - the '+' expected on a tuning
                 // window - drawn in the cell's own coordinate space
@@ -7524,7 +7524,7 @@ namespace Thetis
             return (int)px;
         }
 
-        private static void H1DrawSpareCellWindow(int r, int h1Low, int h1High, int cellW, int rowH)
+        private static void H1DrawSpareCellWindow(int r, int h1Low, int h1High, int cellW, int rowH, int specH)
         {
             if (r < 2 || r > 7 || cellW < 16) return;
             H1RowWinLeft[r] = H1RowWinRight[r] = -1;
@@ -7556,19 +7556,25 @@ namespace Thetis
             H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH,
                 m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false);
 
-            // VFO B window when this slice's sub receiver is on - or when the sub VFO is the
-            // transmit VFO while the receiver is off (SPLT-with-SubOFF, H2 A1): the display
-            // marks that frequency so the transmit tag is not invisible.
-            bool h1subShown = H1RowSubEnabled[r] || txSubSel;
-            if (h1subShown)
+            // H2 A3 (DEC3): a running sub draws its window over both panes; a TX-only sub VFO
+            // (sub receiver off) is the SPLIT transmit window - it uses the cell's own current
+            // mode filter and is drawn on the spectrum pane only, like the normal view's.
+            if (H1RowSubEnabled[r])
             {
                 int sl = H1CellPx(h1Low, h1High, cellW, H1RowSubLow[r] + H1RowSubOffsetHz[r]);
                 int sr = H1CellPx(h1Low, h1High, cellW, H1RowSubHigh[r] + H1RowSubOffsetHz[r]);
                 H1RowSubWinLeft[r] = Math.Min(sl, sr);
                 H1RowSubWinRight[r] = Math.Max(sl, sr);
                 H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH,
-                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel,
-                    subAudioCell && H1RowSubEnabled[r], true);
+                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true);
+            }
+            else if (txSubSel)
+            {
+                int sl = H1CellPx(h1Low, h1High, cellW, H1RowSubLow[r] + H1RowSubOffsetHz[r]);
+                int sr = H1CellPx(h1Low, h1High, cellW, H1RowSubHigh[r] + H1RowSubOffsetHz[r]);
+                H1RowSubWinLeft[r] = Math.Min(sl, sr);
+                H1RowSubWinRight[r] = Math.Max(sl, sr);
+                H1DrawTxWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, specH, 1, 0, false, 0, false);
             }
 
             // the tuning cross, centred in the VFO A window like the RX1/RX2 cells

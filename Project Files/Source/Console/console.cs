@@ -10458,35 +10458,48 @@ for (int zr = 0; zr < 8; zr++)
             int cellX = e.X - (cell / 4) * H1CellWidthPx();
             bool blueSub = current_click_tune_mode == ClickTuneMode.VFOB;
 
-            bool insideSub = sub.Enabled && sl >= 0 && sr > sl && cellX >= sl - 3 && cellX <= sr + 3;
+            // H2 A4: the TX-only sub VFO window (sub receiver off) is a tuning target too.
+            bool h1txSubOnly = !sub.Enabled && _h1VoiceTxRx == cell && _h1VoiceTxSub;
+            bool insideSub = (sub.Enabled || h1txSubOnly) && sl >= 0 && sr > sl
+                && cellX >= sl - 3 && cellX <= sr + 3;
             int dml = (wl >= 0 && wr > wl) ? Math.Abs(cellX - wl) : 9999;
             int dmr = (wl >= 0 && wr > wl) ? Math.Abs(cellX - wr) : 9999;
-            int dsl = (sub.Enabled && sl >= 0 && sr > sl) ? Math.Abs(cellX - sl) : 9999;
-            int dsr = (sub.Enabled && sl >= 0 && sr > sl) ? Math.Abs(cellX - sr) : 9999;
+            bool subEdges = sub.Enabled && sl >= 0 && sr > sl;
+            int dsl = subEdges ? Math.Abs(cellX - sl) : 9999;
+            int dsr = subEdges ? Math.Abs(cellX - sr) : 9999;
             if (e.Y - cellTop < 16) _h1SpareDragKind = 1;       // top strip pans the DDC
             else if (blueSub)
             {
-                // H2: blue tunes this DDC's sub receiver
-                if (!sub.Enabled)
+                // H2: blue tunes this DDC's sub receiver; a TX-only sub VFO window is one too
+                if (!sub.Enabled && !h1txSubOnly)
                 {
                     _h1SpareDragCell = -1;
                     H1SpacePttTrace("h1cell: blue pressed but sub disabled r" + cell);
                     return;
                 }
+                if (h1txSubOnly) _h1SpareDragKind = 4;
+                else if (dsl < 3) _h1SpareDragKind = 5;
+                else if (dsr < 3) _h1SpareDragKind = 6;
+                else _h1SpareDragKind = 4;
+            }
+            // H2 A4: the sub window (and the TX-only crosshair) is drawn over the main window,
+            // so it owns a press that lands inside it - a main edge that happens to be under
+            // the same pixel must not steal the gesture.
+            else if (h1txSubOnly)
+            {
+                _h1SpareDragKind = insideSub ? 4 : 0;
+            }
+            else if (insideSub)
+            {
                 if (dsl < 3) _h1SpareDragKind = 5;
                 else if (dsr < 3) _h1SpareDragKind = 6;
                 else _h1SpareDragKind = 4;
             }
-            else if (Math.Min(Math.Min(dml, dmr), Math.Min(dsl, dsr)) < 3)
+            else if (dml < 3 || dmr < 3)
             {
-                // nearest edge wins, so a sub edge that is not on top of a
-                // main edge can be dragged in yellow/off as well
-                if (dml < 3 && dml <= dmr && dml <= dsl && dml <= dsr) _h1SpareDragKind = 2;
-                else if (dmr < 3 && dmr <= dsl && dmr <= dsr) _h1SpareDragKind = 3;
-                else if (dsl < 3 && dsl <= dsr) _h1SpareDragKind = 5;
-                else _h1SpareDragKind = 6;
+                if (dml <= dmr) _h1SpareDragKind = 2;
+                else _h1SpareDragKind = 3;
             }
-            else if (insideSub) _h1SpareDragKind = 4;
             else _h1SpareDragKind = 0;
 
             pnlDisplay.Cursor = Cursors.SizeWE;
@@ -10543,7 +10556,13 @@ for (int zr = 0; zr < 8; zr++)
                     case 4:
                         {
                             long hz = (long)Math.Round(H1SpareCellFreqAt(cell, e.X) * 1e6);
-                            HeadlessSubRX.SetFreq(rx, hz);
+                            // H2 A4/A5: a TX-only sub VFO clamps with the cell's own filter
+                            HeadlessSlice h1sl = HeadlessSliceManager.Instance.GetSlice(rx);
+                            HeadlessSubRX.State h1sb = HeadlessSubRX.Get(rx);
+                            if (!h1sb.Enabled && _h1VoiceTxRx == rx && _h1VoiceTxSub && h1sl != null)
+                                HeadlessSubRX.SetTxFreq(rx, hz, h1sl.FilterLow, h1sl.FilterHigh);
+                            else
+                                HeadlessSubRX.SetFreq(rx, hz);
                             // H2 (fix 2026-11-26): publish the clamped position at once. Waiting
                             // for the 150 ms meter tick drew the window up to 150 ms behind the
                             // pointer; the console's own subs move in-step with the drag.
@@ -10595,10 +10614,15 @@ for (int zr = 0; zr < 8; zr++)
                 else if (!moved && kind == 4)
                 {
                     HeadlessSubRX.State sub = HeadlessSubRX.Get(cell);
-                    if (sub.Enabled)
+                    bool h1txSubOnly = !sub.Enabled && _h1VoiceTxRx == rx && _h1VoiceTxSub;
+                    if (sub.Enabled || h1txSubOnly)
                     {
                         long hz = (long)Math.Round(H1SpareCellFreqAt(cell, e.X) * 1e6);
-                        HeadlessSubRX.SetFreq(rx, hz);
+                        HeadlessSlice h1sl = HeadlessSliceManager.Instance.GetSlice(rx);
+                        if (h1txSubOnly && h1sl != null)
+                            HeadlessSubRX.SetTxFreq(rx, hz, h1sl.FilterLow, h1sl.FilterHigh);
+                        else
+                            HeadlessSubRX.SetFreq(rx, hz);
                         // H2 (fix 2026-11-26): publish the clamped position at once.
                         Display.H1RowSubOffsetHz[cell] = (int)Math.Round(
                             HeadlessSubRX.Get(cell).FreqHz
@@ -10623,13 +10647,22 @@ for (int zr = 0; zr < 8; zr++)
                 Point cp = pnlDisplay.PointToClient(Cursor.Position);
                 int cellX = cp.X - (rx / 4) * cellW;
                 int sl = Display.H1RowSubWinLeft[rx], sr = Display.H1RowSubWinRight[rx];
-                bool overSub = Display.H1RowSubEnabled[rx] && sr > sl
+                HeadlessSubRX.State h1wsub = HeadlessSubRX.Get(rx);
+                bool h1txSubOnly = !h1wsub.Enabled && _h1VoiceTxRx == rx && _h1VoiceTxSub;
+                bool overSub = (Display.H1RowSubEnabled[rx] || h1txSubOnly) && sr > sl
                     && cellX >= sl - 3 && cellX <= sr + 3;
                 if (overSub)
                 {
-                    HeadlessSubRX.State sub = HeadlessSubRX.Get(rx);
+                    HeadlessSubRX.State sub = h1wsub;
                     double sf = SnapTune(sub.FreqHz > 0 ? sub.FreqHz / 1e6 : Display.H1RowCentreMHz[rx], step, num_steps);
-                    HeadlessSubRX.SetFreq(rx, (long)Math.Round(sf * 1e6));
+                    if (h1txSubOnly)
+                    {
+                        HeadlessSlice h1wsl = HeadlessSliceManager.Instance.GetSlice(rx);
+                        if (h1wsl != null)
+                            HeadlessSubRX.SetTxFreq(rx, (long)Math.Round(sf * 1e6), h1wsl.FilterLow, h1wsl.FilterHigh);
+                        else HeadlessSubRX.SetFreq(rx, (long)Math.Round(sf * 1e6));
+                    }
+                    else HeadlessSubRX.SetFreq(rx, (long)Math.Round(sf * 1e6));
                     // H2 (fix 2026-11-26): publish the clamped position at once.
                     Display.H1RowSubOffsetHz[rx] = (int)Math.Round(
                         HeadlessSubRX.Get(rx).FreqHz
@@ -10779,8 +10812,20 @@ for (int zr = 0; zr < 8; zr++)
                         HeadlessSubRX.ApplyFilter(r, flo, fhi);
                     }
                     Display.H1RowSubEnabled[r] = sub.Enabled;
-                    Display.H1RowSubLow[r] = sub.FilterLow;
-                    Display.H1RowSubHigh[r] = sub.FilterHigh;
+                    // H2 A3: a TX-only sub VFO wears the cell's own current-mode filter (the sub
+                    // receiver is off, like a SPLIT transmit on RX1/RX2), so the display and the
+                    // clamp use that window instead of the dormant sub's stored filter.
+                    bool h1txSubOnly = !sub.Enabled && _h1VoiceTxRx == r && _h1VoiceTxSub;
+                    if (h1txSubOnly)
+                    {
+                        Display.H1RowSubLow[r] = slice.FilterLow;
+                        Display.H1RowSubHigh[r] = slice.FilterHigh;
+                    }
+                    else
+                    {
+                        Display.H1RowSubLow[r] = sub.FilterLow;
+                        Display.H1RowSubHigh[r] = sub.FilterHigh;
+                    }
                     // H2 (fix 2026-11-26): a new or changed drawn span (view entry, cell zoom or
                     // pan, sample-rate change) re-applies the sub clamp against it. The headless
                     // clamp is otherwise only touched by tuning, so a sub left outside the cell
@@ -10807,7 +10852,8 @@ for (int zr = 0; zr < 8; zr++)
                         if (h1off < (int)Display.H1RowDisplayLow[r] - 2
                             || h1off > (int)Display.H1RowDisplayHigh[r] + 2)
                         {
-                            HeadlessSubRX.SetFreq(r, sub.FreqHz);   // clamps into the cell span
+                            // H2 A5: clamp with the cell's own filter, the window the display draws
+                            HeadlessSubRX.SetTxFreq(r, sub.FreqHz, slice.FilterLow, slice.FilterHigh);
                             sub = HeadlessSubRX.Get(r);
                         }
                     }
@@ -11678,7 +11724,7 @@ for (int zr = 0; zr < 8; zr++)
                     h1usable = Math.Abs(hz - mainHz) < 45000.0;
                 }
                 if (!h1usable || Math.Abs(hz - mainHz) < 1.0) hz = (long)Math.Round(mainHz + 5000.0);
-                HeadlessSubRX.SetFreq(row, hz);     // clamps to the cell's drawn span
+                HeadlessSubRX.SetTxFreq(row, hz, sl.FilterLow, sl.FilterHigh); // cell's own filter
                 H1SpacePttTrace("sub-VFO TX: RX" + (row + 1) + " sub "
                     + (HeadlessSubRX.Get(row).FreqHz / 1e6).ToString("f6")
                     + " (sub receiver stays off)");
@@ -32032,7 +32078,9 @@ for (int zr = 0; zr < 8; zr++)
                 if (h1cell < 0) return -1;
                 int w8 = pnlDisplay.Width / 2;
                 int cellX = x - (h1cell / 4) * w8;
-                if (Display.H1RowSubEnabled[h1cell] &&
+                bool h1subShown = Display.H1RowSubEnabled[h1cell]
+                    || (Display.H1RowTxMask[h1cell] & 2) != 0;
+                if (h1subShown &&
                     Display.H1RowSubWinRight[h1cell] > Display.H1RowSubWinLeft[h1cell] &&
                     cellX > Display.H1RowSubWinLeft[h1cell] - 3 && cellX < Display.H1RowSubWinRight[h1cell] + 3)
                     return h1cell <= 1 ? h1cell * 2 + 1 : 100 + h1cell * 2 + 1;
