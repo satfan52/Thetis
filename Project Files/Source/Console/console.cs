@@ -10757,6 +10757,9 @@ for (int zr = 0; zr < 8; zr++)
                     || TxArbiter.Instance.ActiveDigitalRx >= 0;
                 Display.H1CellMeterSwr = H1TxSwr;
                 Display.H1CellMeterFwd = H1TxFwdW;
+                // H2 DEC5: the caption marker must sit on the VFO the PTT really keys - with RX1
+                // off the saved A-side tick keys RX2, so the RX1 cell must not claim the tag.
+                int h1effCellTx = H1EffectiveTxMask();
                 for (int r = 0; r < 8; r++)
                 {
                     H1ProbeSubWindow(r);
@@ -10764,7 +10767,7 @@ for (int zr = 0; zr < 8; zr++)
                     {
                         Display.H1CellMeterMain[0] = m1;
                         Display.H1CellMeterSub[0] = s1;
-                        Display.H1CellTx[0] = Display.H1MeterTx1;
+                        Display.H1CellTx[0] = (h1effCellTx & 3) != 0;
                         Display.H1CellAudio[0] = false;
                         Display.H1RowTxMask[0] = 0;
                         Display.H1RowSubEnabled[0] = Display.SubRX1Enabled;
@@ -10774,7 +10777,7 @@ for (int zr = 0; zr < 8; zr++)
                     {
                         Display.H1CellMeterMain[1] = m2;
                         Display.H1CellMeterSub[1] = s2;
-                        Display.H1CellTx[1] = Display.H1MeterTx2;
+                        Display.H1CellTx[1] = (h1effCellTx & 12) != 0;
                         Display.H1CellAudio[1] = false;
                         Display.H1RowTxMask[1] = 0;
                         Display.H1RowSubEnabled[1] = Display.SubRX2Enabled;

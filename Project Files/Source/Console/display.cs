@@ -7106,6 +7106,18 @@ namespace Thetis
                 if (h1cfBrush != null && h1cfFont != null)
                 {
                     drawStringDX2D(h1cfText, h1cfFont, h1cfBrush, H1_CF_CAPTION_X, y0 + H1_CF_CAPTION_TOP);
+                    // H2 DEC5: cross-band marker in the TX cell's caption row. The digits turn red
+                    // while keyed, so the marker is the normal view's red '≠' glyph after them
+                    // instead of tinting the caption (no cross-band confusion with the keyed red).
+                    // the marker belongs to the TX tag, not only to the keyed state
+                    if (H1CellTx[r] && m_bDX2_Red != null
+                        && (h1_crossband_mask != 0 || h1_cell_crossband_mask != 0))
+                    {
+                        SizeF h1cfSize = measureStringDX2D(h1cfText, h1cfFont);
+                        drawStringDX2D("\u2260", h1cfFont, m_bDX2_Red,
+                            H1_CF_CAPTION_X + (int)Math.Ceiling(h1cfSize.Width) + 3,
+                            y0 + H1_CF_CAPTION_TOP);
+                    }
                 }
 
                 // waterfall: colour the new line, scroll the bitmap down one row, draw it

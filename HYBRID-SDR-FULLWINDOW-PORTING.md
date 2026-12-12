@@ -431,5 +431,17 @@ Suggested order:
   only. Idle full-window rendering is unchanged (smoke test: view toggles, no crash);
   the keyed visual cannot be exercised without transmitting, so the operator confirms
   it on air before it is committed.
-- **Next:** operator on-air check of the D4 passband, then the DEC5 caption-row marker
-  (after the red-confusion check).
+- **Phase 7 (DEC5) - implemented, deployed `5b3dbf336c58ec71`:**
+  the TX cell's caption row now draws the normal view's red `≠` glyph after the tuning
+  readout while the cross-band cue is active. The caption digits turn red only while
+  the cell is keyed, so the marker is a separate glyph rather than a caption tint - no
+  confusion with the keyed-red state, and that row has no other red use.
+  Verified on the deployed build: TX tag on RX3 at 10M with an audible RX5 cell at 40M
+  gave the red `≠` (16 red pixels in the caption row); the same with the tag on RX3's
+  sub VFO and with the cross coming from a normal-view RX tag; with the console tick
+  transmitting at 40M and an audible 10M cell the marker appeared on the effective TX
+  cell (RX2, 16 pixels) and not on the RX1 cell (0); retuning to the same band removed it
+  (0 red pixels); view and state restored; no crash dumps. The RX1/RX2 cell TX flags now
+  follow the effective transmit mask so the marker sits on the VFO the PTT really keys.
+- **Next:** operator on-air confirmation of the D4 keyed passband and the A6 keyed
+  passband; then the remaining polish list (F4 tooltip is code-complete).
