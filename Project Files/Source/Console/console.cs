@@ -28876,7 +28876,7 @@ for (int zr = 0; zr < 8; zr++)
         private void VFOBSubUpdate(double freq)
         {
             m_dVFOBSubFreq = Math.Round(freq, 6);
-            txtVFOBSub.Text = (rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked)) ? freq.ToString("f6") : ""; // H1: emptied with RX2 off and while the sub is idle; shown while SPLIT carries the TX
+            txtVFOBSub.Text = VFOBSubInUse ? freq.ToString("f6") : ""; // H1: emptied with RX2 off and while the sub is idle; shown while SPLIT carries the TX
             txtVFOBSub_LostFocus(this, EventArgs.Empty);
             recordSubMemory(2); // H1: the sub's frequency joins the band memory
             // H1: publish SubVFOB so a TRX 1 client follows the console's SubRX2
@@ -40389,7 +40389,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 // startup order that pushed a stale value must not leave a sub window
                 // stranded off screen.
                 if (chkEnableMultiRX.Checked) UpdateVFOASub();
-                if (rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked)) UpdateVFOBSub();
+                if (VFOBSubInUse) UpdateVFOBSub();
 
                 // H1 (user 2026-11-21): the stored sub frequencies are authoritative on start-up.
                 // A restore-order pass could synthesise an edge position from a placeholder sub
@@ -44570,8 +44570,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     break;
 
                 case TuneLocation.VFOBSub:
-                    // H1: the row is SubVFOB - it tunes the RX2 sub receiver while RX2 is on
-                    if (rx2_enabled && chkEnableMultiRX2.Checked)
+                    // H1: the row is SubVFOB - it tunes the RX2 sub receiver while RX2 is on.
+                    // H1 (user 2026-12-12): the row is also the SPLIT transmit frequency while
+                    // SubRX2 is off, so it must tune then too (it used to fall through to VFO B,
+                    // which also blanked the row's readout).
+                    if (VFOBSubInUse)
                     {
                         freq = VFOBSubFreq;
                         mult = 1000.0;
@@ -44615,8 +44618,9 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     break;
 
                 case TuneLocation.VFOBSubWindow:
-                    // H1: the wheel over the SubRX2 window fine tunes the sub of RX2
-                    if (rx2_enabled && chkEnableMultiRX2.Checked)
+                    // H1: the wheel over the SubRX2 window fine tunes the sub of RX2 - and over
+                    // the SPLIT TX window that stands in for it while SubRX2 is off.
+                    if (VFOBSubInUse)
                         VFOBSubFreq = SnapTune(VFOBSubFreq, step, num_steps);
                     else
                         VFOBFreq = SnapTune(VFOBFreq, step, num_steps);
@@ -45846,7 +45850,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
                     }
                     else
                     {
-                        txtVFOBSub.Text = (rx2_enabled && chkEnableMultiRX2.Checked) ? VFOBSubFreq.ToString("f6") : "";
+                        txtVFOBSub.Text = VFOBSubInUse ? VFOBSubFreq.ToString("f6") : "";
                         return;
                     }
                 }
@@ -46405,8 +46409,10 @@ private readonly int[] _h1BaseFftSize = new int[8];
             // frame caption, the row itself always shows the sub receiver frequency
             H1SetBandCaption(true, bandInfo);
             // H1: emptied with RX2 off and while the sub is idle - this is the band-update
-            // writer that kept putting the saved sub frequency back into the blanked row
-            txtVFOBSub.Text = rx2_enabled && chkEnableMultiRX2.Checked
+            // writer that kept putting the saved sub frequency back into the blanked row.
+            // H1 (user 2026-12-12): while SPLT carries the TX the row IS the transmit
+            // frequency, so it must stay readable here.
+            txtVFOBSub.Text = VFOBSubInUse
                 ? VFOBSubFreq.ToString("f6")
                 : "";
 
@@ -50048,7 +50054,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
         {
             if (txtVFOBSub == null) return;
 
-            bool sub_row_active = rx2_enabled && (chkEnableMultiRX2.Checked || chkVFOSplit.Checked);
+            bool sub_row_active = VFOBSubInUse;
 
             // H1: the sub rows' digits take the size of the RX digits while the sub is
             // live, the idle size otherwise, so the two sub rows present identically and

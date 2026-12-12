@@ -538,6 +538,32 @@ Verified on the deployed build (RX1 and RX2, SubRX1/SubRX2 off, SPLT off):
 - SPLT button regression: pressed from VFO B it arms SubVFOB; released it now
   returns to **VFO B** (before the structural fix it landed on VFO A).
 
+### Follow-up 3 (same day): wheeling the SubVFO B readout
+
+The operator tuned the SubVFO B digits in its display frame while SPLT carried
+the RX2 transmit and SubRX2 was off. The frequency readout disappeared as the
+wheel was rolled. The row itself was correct (it is shown for a SPLIT-held sub
+VFO), but the wheel path and two row writers still gated on SubRX2 running:
+
+- `Console_MouseWheel` cases `TuneLocation.VFOBSub`/`VFOBSubWindow` fell through
+  to tuning VFO B when SubRX2 was off;
+- the VFO B update path then rewrote `txtVFOBSub.Text = ""` (the band-update
+  writer and the commit's parse-failure writer used the same stale condition),
+  so the readout vanished as soon as the wheel moved VFO B.
+
+All of them now use `VFOBSubInUse` (RX2 on and SubRX2 running *or* SPLT armed) -
+the same predicate the row display uses. Wheeling the row tunes SubVFOB (the
+transmit frequency while SPLT is on), wheeling the split TX window on the RX2
+panadapter does the same, and neither the main VFO B wheel nor a band change can
+blank a SPLIT-held SubVFO B row any more.
+
+Verified on the deployed build (SubRX2 off, SPLT on the RX2 transmit): one wheel
+click on the SubVFO B row moved SubVFOB 7.147550 -> 7.547550 with the readout
+still shown and VFO B untouched; wheeling the main VFO B row moved VFO B
+7.139100 -> 7.339100 and the SubVFO B row kept its 7.447550 reading; wheeling the
+split TX window itself moved SubVFOB 7.392627 -> 7.392650 with VFO B unchanged;
+the same gestures on the SubVFOA row behave the same way for RX1.
+
 ## Limits
 
 - The 1–64 scale is the H2 full-window scale: 64× is the deepest span the H1 cell floor allows
