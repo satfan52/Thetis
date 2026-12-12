@@ -819,6 +819,9 @@ namespace Thetis
             LogTool.AddLogEntry("Initialising components...", "COMP");
 
             InitializeComponent();								// Windows Forms Generated Code
+            // H2 item 5: GUI-only numbering for the four VFO identifiers
+            if (grpVFOA != null) grpVFOA.Text = "VFO 1";
+            if (grpVFOB != null) grpVFOB.Text = "VFO 2";
             InitSubRowLsd(); // H1: the sub rows' red last-three-digit overlays
 
             // H2 (user 2026-11-22): the empty APF overlay labels sit over the leading VFO digit
@@ -9385,6 +9388,7 @@ namespace Thetis
                 H1FsZoomSync(h1fsZoom1, h1fsZoomVal1, Display.H1CellZoom[0]);
                 H1FsZoomSync(h1fsZoom2, h1fsZoomVal2, Display.H1CellZoom[1]);
                 H1AutoUiSync();
+                foreach (KeyValuePair<int, CheckBoxTS> kv in h1cellSub) H1CellSubFace(kv.Value);
 
                 // NR is a five-state cycle, so the pill's face is the mode, not a tick
                 int nr1 = c1 ? _sub_nr_selected[0] : GetSelectedNR(1);
@@ -12081,6 +12085,16 @@ for (int r = 0; r < 8; r++)
                 if (kv.Value == sp) { row = kv.Key; break; }
             bool on = sp.Checked;
             bool ctrl = on && row >= 0 && _h1CellSubCtrl[row];
+            // H2: the pill names the split state it controls while that state is active.
+            bool split = row >= 2
+                ? (_h1VoiceTxRx == row && _h1VoiceTxSub && _h1VoiceTxSubOff)
+                : row == 0
+                    ? (chkSubVFOATX != null && chkSubVFOATX.Checked
+                        && !(chkEnableMultiRX != null && chkEnableMultiRX.Checked))
+                    : (chkSubVFOBTX != null && chkSubVFOBTX.Checked
+                        && !(chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked));
+            string txt = split ? "SPLT" : "SUB";
+            if (sp.Text != txt) sp.Text = txt;
             Color back = ctrl ? Color.FromArgb(0, 90, 220)
                         : on ? Color.FromArgb(255, 216, 56) : Color.FromArgb(48, 48, 48);
             sp.BackColor = back;
@@ -27713,16 +27727,16 @@ for (int r = 0; r < 8; r++)
                 if (!_rx1Active && rx2_enabled)
                 {
                     if (chkSubVFOBTX != null && chkSubVFOBTX.Checked)
-                        return (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFOB";
+                        return (chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFO 2";
                     return "RX2";
                 }
                 // H1 (user 2026-12-12): a SPLIT-only transmit sits on the sub VFO - SubVFOA or
                 // SubVFOB - because the sub receiver itself is switched off. Only name the sub
                 // receiver when that receiver is actually running.
                 if (chkSubVFOATX != null && chkSubVFOATX.Checked)
-                    return chkEnableMultiRX.Checked ? "SubRX1" : "SubVFOA";
+                    return chkEnableMultiRX.Checked ? "SubRX1" : "SubVFO 1";
                 if (rx2_enabled && chkSubVFOBTX != null && chkSubVFOBTX.Checked)
-                    return (rx2_enabled && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFOB";
+                    return (rx2_enabled && chkEnableMultiRX2.Checked) ? "SubRX2" : "SubVFO 2";
                 if (rx2_enabled && chkVFOBTX != null && chkVFOBTX.Checked) return "RX2";
                 return "RX1";
             }

@@ -888,7 +888,6 @@ namespace Thetis
             int l = Math.Max(0, Math.Min(left, right));
             int r = Math.Min(W, Math.Max(left, right));
             if (r <= l) return;
-            drawFilterOverlayDX2D(m_bDX2_display_filter_brush, l, r, W, H, rx, top, bottom, nVerticalShift);
             drawLineDX2D(m_bDX2_h1_tx_edge, l, nVerticalShift + top, l, nVerticalShift + top + H, 2);
             drawLineDX2D(m_bDX2_h1_tx_edge, r, nVerticalShift + top, r, nVerticalShift + top + H, 2);
             if (bIsWaterfall) return;   // tags belong on the panadapter only
@@ -7268,7 +7267,7 @@ namespace Thetis
                             vfoa_sub_win_right = Math.Max(fl, fr);
                             H1RowSubWinLeft[0] = vfoa_sub_win_left;
                             H1RowSubWinRight[0] = vfoa_sub_win_right;
-                            H1DrawRxWindow(1, fl, fr, cellW, rowH, h1rx, 0, false, y0, false,
+                            H1DrawRxWindow(1, fl, fr, cellW, specH, h1rx, 0, false, y0, false,
                                 m_bDX2_sub_rx_filter_brush, m_bDX2_sub_rx_filter_brush_solid);
                         }
                         else if (r == 1 && sub_rx2_enabled)
@@ -7280,7 +7279,7 @@ namespace Thetis
                             vfob_sub_win_right = Math.Max(fl, fr);
                             H1RowSubWinLeft[1] = vfob_sub_win_left;
                             H1RowSubWinRight[1] = vfob_sub_win_right;
-                            H1DrawRxWindow(3, fl, fr, cellW, rowH, h1rx, 0, false, y0, false,
+                            H1DrawRxWindow(3, fl, fr, cellW, specH, h1rx, 0, false, y0, false,
                                 m_bDX2_sub_rx_filter_brush, m_bDX2_sub_rx_filter_brush_solid);
                         }
 
@@ -7307,7 +7306,7 @@ namespace Thetis
                             H1RowWinLeft[1] = vfob_win_left;
                             H1RowWinRight[1] = vfob_win_right;
                         }
-                        H1DrawRxWindow(r == 0 ? 0 : 2, flx, frx, cellW, rowH, h1rx, 0, false, y0, false,
+                        H1DrawRxWindow(r == 0 ? 0 : 2, flx, frx, cellW, specH, h1rx, 0, false, y0, false,
                             m_bDX2_display_filter_brush, m_bDX2_display_filter_brush_solid);
 
                         // H2 parity (A3): the SPLT-with-SubOFF crosshair - the side's sub VFO is the
@@ -7596,7 +7595,7 @@ namespace Thetis
             H1RowWinLeft[r] = Math.Min(fl, fr);
             H1RowWinRight[r] = Math.Max(fl, fr);
             bool h1xbMain = ((h1_cell_crossband_mask >> (2 * r)) & 1) != 0;
-            H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH,
+            H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH, specH,
                 m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false, h1xbMain);
 
             // H2 A3 (DEC3): a running sub draws its window over both panes; a TX-only sub VFO
@@ -7609,7 +7608,7 @@ namespace Thetis
                 H1RowSubWinLeft[r] = Math.Min(sl, sr);
                 H1RowSubWinRight[r] = Math.Max(sl, sr);
                 bool h1xbSub = ((h1_cell_crossband_mask >> (2 * r + 1)) & 1) != 0;
-                H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH,
+                H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH, specH,
                     m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true, h1xbSub);
             }
             else if (txSubSel)
@@ -7657,18 +7656,18 @@ namespace Thetis
 
         // one spare cell's window: translucent fill, TX edge/tag when transmitting,
         // RX tag when the slice is in the audio path (same language as RX1/RX2)
-        private static void H1DrawCellWindow(int left, int right, int cellW, int rowH,
+        private static void H1DrawCellWindow(int left, int right, int cellW, int rowH, int specH,
             SharpDX.Direct2D1.Brush normal, bool txSel, bool audioSel, bool isSub, bool xband)
         {
             int l = Math.Max(0, left);
             int r = Math.Min(cellW, right);
             if (r <= l || normal == null) return;
-            drawFilterOverlayDX2D(normal, l, r, cellW, rowH, 1, 0, false, 0);
+            drawFilterOverlayDX2D(normal, l, r, cellW, specH, 1, 0, false, 0);
 
             if (txSel && m_bDX2_h1_tx_edge != null)
             {
-                drawLineDX2D(m_bDX2_h1_tx_edge, l, 0, l, rowH, 2);
-                drawLineDX2D(m_bDX2_h1_tx_edge, r, 0, r, rowH, 2);
+                drawLineDX2D(m_bDX2_h1_tx_edge, l, 0, l, specH, 2);
+                drawLineDX2D(m_bDX2_h1_tx_edge, r, 0, r, specH, 2);
             }
             float ty = 56f;   // below the cell's top control row, as in the eight-row cells
             // H1 (bug fix 2026-11-12): a window wears both tags at once, exactly as the
