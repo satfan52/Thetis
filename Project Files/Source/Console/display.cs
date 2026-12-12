@@ -7582,6 +7582,28 @@ namespace Thetis
                 H1DrawTxWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, specH, 1, 0, false, 0, false);
             }
 
+            // H2 D4 (DEC4): while the radio is keyed the TX cell shows the transmit passband -
+            // the console TX filter at the carrier of the selected window, painted with the
+            // same brush as the normal view's keyed passband. Only the TX cell.
+            if (H1CellTxActive && H1CellTx[r])
+            {
+                int h1txCarrier = (H1RowTxMask[r] & 2) != 0 ? H1RowSubOffsetHz[r] : H1RowVfoOffsetHz[r];
+                int h1tx1 = H1CellPx(h1Low, h1High, cellW, h1txCarrier + Display.TXFilterLow);
+                int h1tx2 = H1CellPx(h1Low, h1High, cellW, h1txCarrier + Display.TXFilterHigh);
+                int h1txL = Math.Max(0, Math.Min(h1tx1, h1tx2));
+                int h1txR = Math.Min(cellW, Math.Max(h1tx1, h1tx2));
+                if (h1txR > h1txL)
+                {
+                    if (m_bDX2_tx_filter_brush != null)
+                        drawFilterOverlayDX2D(m_bDX2_tx_filter_brush, h1txL, h1txR, cellW, rowH, 1, 0, false, 0);
+                    if (m_bDX2_h1_tx_edge != null)
+                    {
+                        drawLineDX2D(m_bDX2_h1_tx_edge, h1txL, 0, h1txL, rowH, 2);
+                        drawLineDX2D(m_bDX2_h1_tx_edge, h1txR, 0, h1txR, rowH, 2);
+                    }
+                }
+            }
+
             // the tuning cross, centred in the VFO A window like the RX1/RX2 cells
             SharpDX.Direct2D1.Brush marker = m_bDX2_data_line_pen_brush != null
                 ? m_bDX2_data_line_pen_brush : m_bDX2_grid_pen_inb;

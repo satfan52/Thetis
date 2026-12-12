@@ -410,7 +410,7 @@ Suggested order:
   filters 300/800`; release -> `TXMODE DIGU (sub-VFO TX released)`. No crash dumps.
   The forced apply on the keyed path is code-reviewed only - it cannot be exercised
   without keying the rig (operator's on-air step).
-- **Phase 5 (C2/C3/F4) - implemented, tested (deployed `3afb7da4c777eab5`):**
+- **Phase 5 (C2/C3/F4) - verified, committed `cfc04b4`:**
   - C2: the audible full-window cells (their RX tags) now feed the cross-band guide;
     their bands are compared with the transmitter's band like the normal-view windows.
   - C3: a cell RX tag whose band differs from the TX band is drawn with the red brush as
@@ -418,9 +418,18 @@ Suggested order:
   - F4: the display tooltip describes the gestures (`Shift+middle-click` selects a
     window as the transmit VFO, `Shift+click` on a SUB pill transmits on that receiver's
     sub VFO with the sub receiver off).
-  - tested on the deployed build: with TX on RX2 at 40M, a middle-click on RX5's window
-    (cell at 10M) logged `window click: RX5 audio on mask=0x100` and the RX5 window wore
-    the red `RX≠` tag; toggling it off restored the clean state; cells cleaned up and the
-    normal view restored; no crash dumps. F4 is a tooltip (operator-visible check).
-- **Next:** D4 (keyed TX passband in the cells), the DEC5 caption-row marker (after the
-  red-confusion check), and on-air confirmation of the A6 keyed path.
+  - verified on the deployed build: TX on RX2 at 40M, middle-click on the RX3 cell
+    window at 10M logged `window click: RX3 audio on mask=0x10` and the tag row showed
+    55 red pixels; retuning the cell to the TX band gave 0 red pixels (green RX tag);
+    the cell sub window behaved the same (`RX3 SUB audio on mask=0x30`, 101 red pixels);
+    clearing the tags removed the cue and the normal view restored. The tooltip itself
+    could not be observed because this session's console shows no tooltips for any
+    control; F4 is code-complete and inherits the normal tooltip behaviour.
+- **Phase 6 (D4) - implemented, deployed `2e8729ddf589a12d`, awaiting on-air test:**
+  while the radio is keyed the TX cell paints the transmit passband (console TX filter
+  at the carrier of the selected main/sub window, TX brush + gold edges); DEC4: TX cell
+  only. Idle full-window rendering is unchanged (smoke test: view toggles, no crash);
+  the keyed visual cannot be exercised without transmitting, so the operator confirms
+  it on air before it is committed.
+- **Next:** operator on-air check of the D4 passband, then the DEC5 caption-row marker
+  (after the red-confusion check).
