@@ -32868,21 +32868,36 @@ for (int zr = 0; zr < 8; zr++)
             }
         }
 
-        private void H1SetGestureTooltip(Control parent)
+        // H2 F4: the full-window gestures get a discoverability hint on the display surfaces.
+        // The hint is only attached where the control has no help text of its own - a blanket
+        // SetToolTip over every control would replace the console's own button tooltips.
+        private static readonly string H1GestureHint =
+            "Shift+middle-click a receiver window: select it as the transmit VFO."
+            + Environment.NewLine + Environment.NewLine
+            + "Shift+click a cell's SUB pill: transmit on that receiver's sub VFO with the sub receiver off.";
+
+        private int H1SetGestureTooltip(Control parent)
         {
-            if (parent == null || toolTip1 == null) return;
+            int set = 0;
+            if (parent == null || toolTip1 == null) return set;
             foreach (Control c in parent.Controls)
             {
                 try
                 {
-                    toolTip1.SetToolTip(c,
-                        "Shift+middle-click a receiver window: select it as the transmit VFO."
-                        + Environment.NewLine
-                        + "Shift+click a cell's SUB pill: transmit on that receiver's sub VFO with the sub receiver off.");
+                    if (c.Width >= 400 && c.Height >= 300)
+                    {
+                        string existing = toolTip1.GetToolTip(c);
+                        if (string.IsNullOrEmpty(existing) || existing == H1GestureHint)
+                        {
+                            toolTip1.SetToolTip(c, H1GestureHint);
+                            set++;
+                        }
+                    }
                 }
                 catch { }
-                H1SetGestureTooltip(c);
+                set += H1SetGestureTooltip(c);
             }
+            return set;
         }
 
         private void H1WireMiddleClickOnce()
@@ -32892,7 +32907,11 @@ for (int zr = 0; zr < 8; zr++)
             H1WireMiddleClick(this);
             // H2 F4: make the full-window gestures discoverable. The display is drawn by
             // several large child controls, so hang the hint on each of them.
-            try { H1SetGestureTooltip(this); }
+            try
+            {
+                int h1gt = H1SetGestureTooltip(this);
+                if (h1gt > 0) H1SpacePttTrace("h1gesture: hint set on " + h1gt + " display surface(s)");
+            }
             catch { }
         }
 
@@ -39297,7 +39316,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
             if (!_h1GestureTipDone && !initializing)
             {
                 _h1GestureTipDone = true;
-                try { H1SetGestureTooltip(this); } catch { }
+                try
+                {
+                    int h1gt = H1SetGestureTooltip(this);
+                    if (h1gt > 0) H1SpacePttTrace("h1gesture: hint set on " + h1gt + " display surface(s)");
+                }
+                catch { }
             }
             DateTime now = DateTime.Now;
 

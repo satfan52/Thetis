@@ -417,7 +417,10 @@ Suggested order:
     `RX≠` (same language as the normal view).
   - F4: the display tooltip describes the gestures (`Shift+middle-click` selects a
     window as the transmit VFO, `Shift+click` on a SUB pill transmits on that receiver's
-    sub VFO with the sub receiver off).
+    sub VFO with the sub receiver off). The hint is attached only to the large display
+    surfaces and only where the control has no help text of its own, so the console's
+    own tooltips are preserved (deployed `5a9d74f91ff11500`; the startup trace reports
+    the hint on 3 display surfaces).
   - verified on the deployed build: TX on RX2 at 40M, middle-click on the RX3 cell
     window at 10M logged `window click: RX3 audio on mask=0x10` and the tag row showed
     55 red pixels; retuning the cell to the TX band gave 0 red pixels (green RX tag);
