@@ -845,6 +845,9 @@ namespace Thetis
         // display paints those RX tags red and as "RX≠".
         private static int h1_crossband_mask = 0;
         public static int H1CrossBandMask { get { return h1_crossband_mask; } set { h1_crossband_mask = value; } }
+        // H2 C3: bit 2r = cell r's main RX tag, bit 2r+1 = its sub tag
+        private static int h1_cell_crossband_mask = 0;
+        public static int H1CellCrossBandMask { get { return h1_cell_crossband_mask; } set { h1_cell_crossband_mask = value; } }
         public static int H1RxTxMask { get { return h1_rx_tx_mask; } set { h1_rx_tx_mask = value; } }
 
         // H1 (user 2026-11-09): the small S-meters at the left edge of the DDC1 and DDC2 cells in the
@@ -7553,8 +7556,9 @@ namespace Thetis
             int fr = H1CellPx(h1Low, h1High, cellW, H1RowFilterHigh[r] + H1RowVfoOffsetHz[r]);
             H1RowWinLeft[r] = Math.Min(fl, fr);
             H1RowWinRight[r] = Math.Max(fl, fr);
+            bool h1xbMain = ((h1_cell_crossband_mask >> (2 * r)) & 1) != 0;
             H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH,
-                m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false);
+                m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false, h1xbMain);
 
             // H2 A3 (DEC3): a running sub draws its window over both panes; a TX-only sub VFO
             // (sub receiver off) is the SPLIT transmit window - it uses the cell's own current
@@ -7565,8 +7569,9 @@ namespace Thetis
                 int sr = H1CellPx(h1Low, h1High, cellW, H1RowSubHigh[r] + H1RowSubOffsetHz[r]);
                 H1RowSubWinLeft[r] = Math.Min(sl, sr);
                 H1RowSubWinRight[r] = Math.Max(sl, sr);
+                bool h1xbSub = ((h1_cell_crossband_mask >> (2 * r + 1)) & 1) != 0;
                 H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH,
-                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true);
+                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true, h1xbSub);
             }
             else if (txSubSel)
             {
@@ -7592,7 +7597,7 @@ namespace Thetis
         // one spare cell's window: translucent fill, TX edge/tag when transmitting,
         // RX tag when the slice is in the audio path (same language as RX1/RX2)
         private static void H1DrawCellWindow(int left, int right, int cellW, int rowH,
-            SharpDX.Direct2D1.Brush normal, bool txSel, bool audioSel, bool isSub)
+            SharpDX.Direct2D1.Brush normal, bool txSel, bool audioSel, bool isSub, bool xband)
         {
             int l = Math.Max(0, left);
             int r = Math.Min(cellW, right);
@@ -7610,7 +7615,14 @@ namespace Thetis
             // also transmitted, so the spare cells could never show both.
             float tagStep = 10f;
             if (txSel) H1DrawWindowTag("TX", m_bDX2_h1_tx_edge, l, r, ty);
-            if (audioSel) H1DrawWindowTag("RX", m_bDX2_h1_rx_tag, l, r, txSel ? ty + tagStep : ty);
+            if (audioSel)
+            {
+                // H2 C3: an audible cell on another band than the transmitter wears the red
+                // RX≠ tag, the same cue as the normal view's windows.
+                SharpDX.Direct2D1.Brush rxBrush = (xband && m_bDX2_h1_xband_tag != null)
+                    ? m_bDX2_h1_xband_tag : m_bDX2_h1_rx_tag;
+                H1DrawWindowTag(xband ? "RX≠" : "RX", rxBrush, l, r, txSel ? ty + tagStep : ty);
+            }
         }
         // H1 (user 2026-11-09): a very small S-meter at the left edge of the DDC1/DDC2 cells of the
         // full-window view: two thin bars, main receiver (green) and its sub (teal). While that side

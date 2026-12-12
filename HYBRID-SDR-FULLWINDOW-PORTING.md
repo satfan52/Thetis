@@ -410,6 +410,17 @@ Suggested order:
   filters 300/800`; release -> `TXMODE DIGU (sub-VFO TX released)`. No crash dumps.
   The forced apply on the keyed path is code-reviewed only - it cannot be exercised
   without keying the rig (operator's on-air step).
-- **Next:** C2/C3 (cross-band detection and red `RX≠` markers for the full-window
-  cells), D4 (keyed TX passband in the cells), the DEC5 caption-row marker (after the
-  red-confusion check) and the F4 affordance.
+- **Phase 5 (C2/C3/F4) - implemented, tested (deployed `3afb7da4c777eab5`):**
+  - C2: the audible full-window cells (their RX tags) now feed the cross-band guide;
+    their bands are compared with the transmitter's band like the normal-view windows.
+  - C3: a cell RX tag whose band differs from the TX band is drawn with the red brush as
+    `RX≠` (same language as the normal view).
+  - F4: the display tooltip describes the gestures (`Shift+middle-click` selects a
+    window as the transmit VFO, `Shift+click` on a SUB pill transmits on that receiver's
+    sub VFO with the sub receiver off).
+  - tested on the deployed build: with TX on RX2 at 40M, a middle-click on RX5's window
+    (cell at 10M) logged `window click: RX5 audio on mask=0x100` and the RX5 window wore
+    the red `RX≠` tag; toggling it off restored the clean state; cells cleaned up and the
+    normal view restored; no crash dumps. F4 is a tooltip (operator-visible check).
+- **Next:** D4 (keyed TX passband in the cells), the DEC5 caption-row marker (after the
+  red-confusion check), and on-air confirmation of the A6 keyed path.

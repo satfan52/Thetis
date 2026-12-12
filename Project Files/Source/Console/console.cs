@@ -32148,6 +32148,7 @@ for (int zr = 0; zr < 8; zr++)
         // there - the fork draws several panafalls (panelDisplay, pnlDisplay, panelRX2Display, ...), so
         // the click was landing on a sibling. Wire them all rather than guess which one is on top.
         private bool _h1MiddleClickWired = false;
+        private bool _h1GestureTipDone = false;
 
         private void H1Display_MouseDown(object sender, MouseEventArgs e)
         {
@@ -32679,6 +32680,46 @@ for (int zr = 0; zr < 8; zr++)
                 }
 
 
+                // H2 C2: the full-window cells are receivers of their own; the audible cells
+                // (their RX tags) are part of the same audio path and must feed the cue.
+                int cellCross = 0;
+                if (Display.H1EightRows)
+                {
+                    for (int r = 2; r < 8; r++)
+                    {
+                        HeadlessSlice h1sl = HeadlessSliceManager.Instance.GetSlice(r);
+                        if (h1sl == null) continue;
+                        for (int side = 0; side < 2; side++)
+                        {
+                            int bit = 2 * r + side;
+                            if ((_h1SpareListenMask & (1 << bit)) == 0) continue;
+                            double f;
+                            if (side == 0)
+                            {
+                                f = h1sl.FrequencyMHz;
+                            }
+                            else
+                            {
+                                HeadlessSubRX.State hs = HeadlessSubRX.Get(r);
+                                if (!hs.Enabled || hs.FreqHz <= 0) continue;
+                                f = hs.FreqHz / 1e6;
+                            }
+                            if (f <= 0.0 || f > 2000.0) continue;
+                            Band b = BandByFreq(f, -1, current_region);
+                            string nm = H1ShortBandName(f);
+                            if (nm.Length > 0 && !rxBands.Contains(nm))
+                                rxBands += (rxBands.Length > 0 ? "/" : "") + nm;
+                            if (hasTx && b != txBand)
+                            {
+                                cellCross |= 1 << bit;
+                                if (nm.Length > 0 && !mismatch.Contains(nm))
+                                    mismatch += (mismatch.Length > 0 ? "/" : "") + nm;
+                            }
+                        }
+                    }
+                }
+                Display.H1CellCrossBandMask = cellCross;
+
                 _h1CrossBandMask = cross;
                 _h1CrossBandTxMask = tx;
                 _h1CrossBandSideA = crossA;
@@ -32764,11 +32805,32 @@ for (int zr = 0; zr < 8; zr++)
             }
         }
 
+        private void H1SetGestureTooltip(Control parent)
+        {
+            if (parent == null || toolTip1 == null) return;
+            foreach (Control c in parent.Controls)
+            {
+                try
+                {
+                    toolTip1.SetToolTip(c,
+                        "Shift+middle-click a receiver window: select it as the transmit VFO."
+                        + Environment.NewLine
+                        + "Shift+click a cell's SUB pill: transmit on that receiver's sub VFO with the sub receiver off.");
+                }
+                catch { }
+                H1SetGestureTooltip(c);
+            }
+        }
+
         private void H1WireMiddleClickOnce()
         {
             if (_h1MiddleClickWired) return;
             _h1MiddleClickWired = true;
             H1WireMiddleClick(this);
+            // H2 F4: make the full-window gestures discoverable. The display is drawn by
+            // several large child controls, so hang the hint on each of them.
+            try { H1SetGestureTooltip(this); }
+            catch { }
         }
 
         // H1 (user 2026-11-08): a full-screen toggle can land while a display drag is in flight
@@ -39168,6 +39230,12 @@ private readonly int[] _h1BaseFftSize = new int[8];
             // H2 A6: a spare-held transmit source follows its window's mode/filter in the
             // normal view too (the 150 ms cell publish only runs while the full window is up).
             if (!initializing && _h1VoiceTxRx >= 2) H1ApplySpareTxSourceMode("clock");
+            // H2 F4: the display tooltip is set once the layout is complete.
+            if (!_h1GestureTipDone && !initializing)
+            {
+                _h1GestureTipDone = true;
+                try { H1SetGestureTooltip(this); } catch { }
+            }
             DateTime now = DateTime.Now;
 
             DateTime UTCnow = DateTime.UtcNow;
