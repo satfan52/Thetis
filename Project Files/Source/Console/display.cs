@@ -892,10 +892,16 @@ namespace Thetis
             int l = Math.Max(0, Math.Min(left, right));
             int r = Math.Min(W, Math.Max(left, right));
             if (r <= l) return;
-            drawLineDX2D(m_bDX2_h1_tx_edge, l, nVerticalShift + top, l, nVerticalShift + top + H, 2);
-            drawLineDX2D(m_bDX2_h1_tx_edge, r, nVerticalShift + top, r, nVerticalShift + top + H, 2);
+            // H2: the normal view's TX marker is the red transmit-filter pen; the full-window
+            // split window uses the same colour so both views speak one language.
+            SharpDX.Direct2D1.Brush h1txEdge = m_bDX2_tx_filter_pen != null
+                ? m_bDX2_tx_filter_pen
+                : m_bDX2_h1_tx_edge;
+            if (h1txEdge == null) return;
+            drawLineDX2D(h1txEdge, l, nVerticalShift + top, l, nVerticalShift + top + H, 2);
+            drawLineDX2D(h1txEdge, r, nVerticalShift + top, r, nVerticalShift + top + H, 2);
             if (bIsWaterfall) return;   // tags belong on the panadapter only
-            H1DrawWindowTag("TX", m_bDX2_h1_tx_edge, l, r,
+            H1DrawWindowTag("TX", h1txEdge, l, r,
                 nVerticalShift + top + (Display.H1EightRows ? 56f : 9f));
         }
 
@@ -7405,6 +7411,48 @@ namespace Thetis
                 // which vanished against the waterfall; this one is a solid dark band with a light
                 // inner line, and the 2 px inset leaves a gutter between neighbouring cells.
                 _d2dRenderTarget.Transform = Matrix3x2.Translation(x0, yAbs);
+
+                // H2: the normal view's zero-beat lines, in every cell. Red = the main
+                // receiver's zero (VFO), blue = the sub/SPLT transmit VFO. The signal pane
+                // starts at h1cap2 (below the readouts); the waterfall part follows only when
+                // those lines are enabled for the waterfall.
+                int h1zRange = h1High - h1Low;
+                if (h1zRange > 0)
+                {
+                    // The zero beat is the VFO carrier, not the passband centre: use the
+                    // normal view's formulas (VFO offset relative to the display reference).
+                    if (m_bDX2_grid_zero_pen != null && show_zero_line)
+                    {
+                        int h1zcx = r <= 1
+                            ? (int)((float)(-(r == 0 ? freq_diff : rx2_freq_diff) - h1Low) / h1zRange * cellW)
+                            : (int)((float)(H1RowVfoOffsetHz[r] - h1Low) / h1zRange * cellW);
+                        if (h1zcx > 1 && h1zcx < cellW - 1)
+                        {
+                            drawLineDX2D(m_bDX2_grid_zero_pen, h1zcx, h1cap2, h1zcx, specH, 2);
+                            if (m_bShowRXZeroLineOnWaterfall)
+                                drawLineDX2D(m_bDX2_grid_zero_pen, h1zcx, specH, h1zcx, rowH, 2);
+                        }
+                    }
+                    bool h1zSub = H1RowSubEnabled[r];   // SPLT TX-only is not a running sub receiver
+                    if (m_bDX2_sub_rx_zero_line_pen != null && h1zSub)
+                    {
+                        int h1sbx;
+                        if (r <= 1)
+                        {
+                            long h1sDiff = r == 0 ? (vfoa_sub_hz - vfoa_hz) : (vfob_sub_hz - vfob_hz);
+                            int h1sRit = (r == 0 && !_rx1ClickDisplayCTUN) ? rit_hz : 0;
+                            h1sbx = (int)((float)(h1sDiff - h1Low + h1sRit) / h1zRange * cellW);
+                        }
+                        else h1sbx = (int)((float)(H1RowSubOffsetHz[r] - h1Low) / h1zRange * cellW);
+                        if (h1sbx > 1 && h1sbx < cellW - 1)
+                        {
+                            drawLineDX2D(m_bDX2_sub_rx_zero_line_pen, h1sbx, h1cap2, h1sbx, specH, 2);
+                            if (m_bShowRXZeroLineOnWaterfall)
+                                drawLineDX2D(m_bDX2_sub_rx_zero_line_pen, h1sbx, specH, h1sbx, rowH, 2);
+                        }
+                    }
+                }
+
                 H1DrawCellFrame(cellW, rowH);
 
                 _d2dRenderTarget.Transform = h1was;
