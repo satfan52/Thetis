@@ -1173,6 +1173,7 @@ namespace Thetis
 
             //[2.10.3.5]MW0LGE setup all status icon items
             addStatusStripToolTipHandlers(); // improves #354
+            H1CrossBandStatusInit();          // H1 (user 2026-12-12): cross-band status label
             initDigitalSlicesStatusBar();
             UpdateStatusBarStatusIcons(StatusBarIconGroup.All);
 
@@ -27165,14 +27166,21 @@ for (int zr = 0; zr < 8; zr++)
             catch { return "RX1"; }
         }
 
+        private Color _h1TxCaptionDefaultColour = Color.Empty;
+
         private void H1TxCaptionSet()
         {
             try
             {
                 Control lb;
                 if (h1Caps == null || !h1Caps.TryGetValue("tx", out lb) || lb == null) return;
+                if (_h1TxCaptionDefaultColour.IsEmpty) _h1TxCaptionDefaultColour = lb.ForeColor;
                 string text = "TRANSMIT " + H1TxSourceName();
+                if (_h1CrossBandTxBandName.Length > 0) text += " · " + _h1CrossBandTxBandName;
+                if (_h1CrossBandMask != 0 && _h1CrossBandMismatch.Length > 0)
+                    text += " ⇄ " + _h1CrossBandMismatch + " · X-BAND";
                 if (lb.Text != text) lb.Text = text;
+                lb.ForeColor = _h1CrossBandMask != 0 ? Color.Red : _h1TxCaptionDefaultColour;
             }
             catch { }
         }
@@ -32157,6 +32165,157 @@ for (int zr = 0; zr < 8; zr++)
 
             Display.H1RxAudioMask = audio;
             Display.H1RxTxMask = tx;
+            H1UpdateCrossBandGuides(audio, tx);   // H1 (user 2026-12-12): cross-band cues
+        }
+
+        // H1 (user 2026-12-12): cross-band operate cue. The transmitter is on one band while
+        // receive audio can be on one or more other bands (e.g. TX 40M, RX 40M + 10M); the
+        // cue names every receive band and flags the ones that differ from the TX band.
+        private int _h1CrossBandMask = 0;
+        private int _h1CrossBandTxMask = 0;
+        private bool _h1CrossBandSideA = false;
+        private bool _h1CrossBandSideB = false;
+        private string _h1CrossBandTxBandName = "";
+        private string _h1CrossBandRxBands = "";
+        private string _h1CrossBandMismatch = "";
+        private bool _h1CrossBandUpdating = false;
+
+        private string H1ShortBandName(double freq)
+        {
+            try
+            {
+                string text;
+                if (!DB.BandText(freq, out text) || string.IsNullOrEmpty(text)) return "";
+                int sp = text.IndexOf(' ');
+                return sp > 0 ? text.Substring(0, sp) : text;
+            }
+            catch { return ""; }
+        }
+
+        private void H1UpdateCrossBandGuides(int audio, int tx)
+        {
+            if (_h1CrossBandUpdating) return;
+            _h1CrossBandUpdating = true;
+            try
+            {
+                double txFreq = TXFreq;
+                Band txBand = BandByFreq(txFreq, tx_xvtr_index, current_region);
+                string txName = H1ShortBandName(txFreq);
+
+                int cross = 0;
+                bool crossA = false, crossB = false;
+                string rxBands = "";
+                string mismatch = "";
+
+                for (int i = 0; i < 4; i++)
+                {
+                    // H1 (user 2026-12-12): the cue follows the receivers that are switched ON and
+                    // tuned, not only the windows currently in the audio path - a receiver sitting
+                    // on another band is cross-band operation even while its audio tag is muted.
+                    double f;
+                    int xvtr;
+                    bool sideA = (i < 2);
+                    switch (i)
+                    {
+                        case 0:
+                            if (!_rx1Active) continue;
+                            f = VFOAFreq; xvtr = rx1_xvtr_index;
+                            break;
+                        case 1:
+                            if (!_rx1Active || !chkEnableMultiRX.Checked) continue;
+                            f = VFOASubFreq; xvtr = rx1_xvtr_index;
+                            break;
+                        case 2:
+                            if (!rx2_enabled) continue;
+                            f = VFOBFreq; xvtr = rx2_xvtr_index;
+                            break;
+                        default:
+                            if (!rx2_enabled || !chkEnableMultiRX2.Checked) continue;
+                            f = VFOBSubFreq; xvtr = rx2_xvtr_index;
+                            break;
+                    }
+                    if (f <= 0.0 || f > 2000.0) continue;   // idle sub placeholder
+
+                    Band b = BandByFreq(f, xvtr, current_region);
+                    string nm = H1ShortBandName(f);
+                    if (nm.Length > 0 && !rxBands.Contains(nm))
+                        rxBands += (rxBands.Length > 0 ? "/" : "") + nm;
+
+                    if (b != txBand)
+                    {
+                        cross |= 1 << i;
+                        if (nm.Length > 0 && !mismatch.Contains(nm))
+                            mismatch += (mismatch.Length > 0 ? "/" : "") + nm;
+                        if (sideA) crossA = true; else crossB = true;
+                    }
+                }
+
+
+                _h1CrossBandMask = cross;
+                _h1CrossBandTxMask = tx;
+                _h1CrossBandSideA = crossA;
+                _h1CrossBandSideB = crossB;
+                _h1CrossBandTxBandName = txName;
+                _h1CrossBandRxBands = rxBands;
+                _h1CrossBandMismatch = mismatch;
+                Display.H1CrossBandMask = cross;
+
+                H1ApplyBandCaption(false);
+                H1ApplyBandCaption(true);
+                H1TxCaptionSet();
+                H1CrossBandStatusSet();
+            }
+            catch { }
+            finally { _h1CrossBandUpdating = false; }
+        }
+
+        private ToolStripStatusLabel m_lblCrossBand = null;
+
+        private void H1CrossBandStatusInit()
+        {
+            if (m_lblCrossBand != null || statusStripMain == null) return;
+            m_lblCrossBand = new ToolStripStatusLabel();
+            m_lblCrossBand.Name = "toolStripStatusLabel_CrossBand";
+            m_lblCrossBand.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            m_lblCrossBand.AutoSize = true;
+            m_lblCrossBand.BorderSides = ToolStripStatusLabelBorderSides.All;
+            m_lblCrossBand.BorderStyle = Border3DStyle.Etched;
+            m_lblCrossBand.Margin = new Padding(3, 1, 3, 1);
+            m_lblCrossBand.Text = "";
+            int insertIndex = statusStripMain.Items.IndexOf(toolStripStatusLabel_TCI);
+            if (insertIndex >= 0) statusStripMain.Items.Insert(insertIndex + 2, m_lblCrossBand);
+            else statusStripMain.Items.Add(m_lblCrossBand);
+        }
+
+        private void H1CrossBandStatusSet()
+        {
+            try
+            {
+                if (statusStripMain == null) return;
+                if (m_lblCrossBand == null) H1CrossBandStatusInit();
+                if (m_lblCrossBand == null) return;
+
+                string text = "TX " + (_h1CrossBandTxBandName.Length > 0 ? _h1CrossBandTxBandName : "?")
+                    + " · RX " + (_h1CrossBandRxBands.Length > 0 ? _h1CrossBandRxBands : "-");
+                if (_h1CrossBandMask != 0)
+                {
+                    m_lblCrossBand.Text = text + " · X-BAND";
+                    m_lblCrossBand.BackColor = Color.Firebrick;
+                    m_lblCrossBand.ForeColor = Color.White;
+                    m_lblCrossBand.Font = new Font(statusStripMain.Font.FontFamily, statusStripMain.Font.Size, FontStyle.Bold);
+                    m_lblCrossBand.ToolTipText = "Cross band - transmitting on " + _h1CrossBandTxBandName
+                        + " while receiving on " + _h1CrossBandRxBands;
+                }
+                else
+                {
+                    m_lblCrossBand.Text = text;
+                    m_lblCrossBand.BackColor = Color.Transparent;
+                    m_lblCrossBand.ForeColor = this.StatusBarTextColour;
+                    m_lblCrossBand.Font = statusStripMain.Font;
+                    m_lblCrossBand.ToolTipText = "Transmit band and the bands in the receive audio path";
+                }
+            }
+            catch { }
         }
 
         private void H1WireMiddleClick(Control parent)
@@ -38561,7 +38720,13 @@ private readonly int[] _h1BaseFftSize = new int[8];
         }
 
         private void timer_clock_Tick(object sender, System.EventArgs e)
-        {       
+        {
+            // H1 (user 2026-12-12): cross-band cues are cheap - refresh them once a second so a
+            // transient TX-tick or band state caught during a tune cannot stick.
+            if (!initializing)
+            {
+                try { H1RxWindowSync(); } catch { }   // recompute the audio/tx masks, then the cue
+            }
             DateTime now = DateTime.Now;
 
             DateTime UTCnow = DateTime.UtcNow;
@@ -55272,35 +55437,61 @@ private readonly int[] _h1BaseFftSize = new int[8];
         // green, the "VFO A" / "VFO B" prefix stays the plain white caption.
         private Label h1VFOBandA;
         private Label h1VFOBandB;
+        private string _h1BandTextA = "";
+        private string _h1BandTextB = "";
+
         private void H1SetBandCaption(bool vfoB, string band)
         {
-            GroupBoxTS grp = vfoB ? grpVFOB : grpVFOA;
-            if (grp == null) return;
-            string cap = vfoB ? "VFO B" : "VFO A";
-            Label lab = vfoB ? h1VFOBandB : h1VFOBandA;
-            if (lab == null)
+            if (vfoB) _h1BandTextB = band ?? ""; else _h1BandTextA = band ?? "";
+            H1ApplyBandCaption(vfoB);
+            H1UpdateCrossBandGuides(Display.H1RxAudioMask, Display.H1RxTxMask);
+        }
+
+        // H1 (user 2026-12-12): the caption carries the band plus the cross-band story:
+        // "TX " on the side that holds the transmit tag, " · X-BAND" in red on a side whose
+        // receive audio is on another band than the transmitter.
+        private void H1ApplyBandCaption(bool vfoB)
+        {
+            try
             {
-                lab = new Label();
-                lab.Name = vfoB ? "h1BandB" : "h1BandA";
-                lab.AutoSize = true;
-                lab.BackColor = Color.Transparent;
-                lab.UseMnemonic = false;
-                lab.Font = grp.Font;
-                lab.Location = new Point(8 + System.Windows.Forms.TextRenderer.MeasureText(cap, grp.Font).Width + 12, 0);
-                grp.Controls.Add(lab);
-                lab.SendToBack(); // H1: stay under the display panels so their white border is not painted over
-                if (vfoB) h1VFOBandB = lab; else h1VFOBandA = lab;
+                GroupBoxTS grp = vfoB ? grpVFOB : grpVFOA;
+                if (grp == null) return;
+                string cap = vfoB ? "VFO B" : "VFO A";
+                Label lab = vfoB ? h1VFOBandB : h1VFOBandA;
+                if (lab == null)
+                {
+                    lab = new Label();
+                    lab.Name = vfoB ? "h1BandB" : "h1BandA";
+                    lab.AutoSize = true;
+                    lab.BackColor = Color.Transparent;
+                    lab.UseMnemonic = false;
+                    lab.Font = grp.Font;
+                    lab.Location = new Point(8 + System.Windows.Forms.TextRenderer.MeasureText(cap, grp.Font).Width + 12, 0);
+                    grp.Controls.Add(lab);
+                    lab.SendToBack(); // H1: stay under the display panels so their white border is not painted over
+                    if (vfoB) h1VFOBandB = lab; else h1VFOBandA = lab;
+                }
+
+                string band = vfoB ? _h1BandTextB : _h1BandTextA;
+                bool txSide = vfoB ? ((_h1CrossBandTxMask & 12) != 0) : ((_h1CrossBandTxMask & 3) != 0);
+                bool cross = vfoB ? _h1CrossBandSideB : _h1CrossBandSideA;
+                string text = band;
+                if (txSide) text = "TX " + text;
+                if (cross) text += " ≠";   // the group caption clips long text - see the TX caption
+
+                lab.Text = text;
+                lab.ForeColor = cross ? Color.Red
+                    : (chkPower.Checked ? band_text_light_color : band_text_dark_color);
+                // H1: stretch the themed caption bite with trailing spaces so the frame's border line
+                // stops at the caption block instead of running on behind the band text. The spaces
+                // widen only the caption's measured extent; they draw nothing.
+                int wantBite = lab.Left - 8 + System.Windows.Forms.TextRenderer.MeasureText(text, grp.Font).Width + 3;
+                string biteText = cap;
+                for (int i = 0; i < 64 && System.Windows.Forms.TextRenderer.MeasureText(biteText, grp.Font).Width < wantBite; i++)
+                    biteText += " ";
+                if (grp.Text != biteText) grp.Text = biteText;
             }
-            lab.Text = band;
-            lab.ForeColor = chkPower.Checked ? band_text_light_color : band_text_dark_color;
-            // H1: stretch the themed caption bite with trailing spaces so the frame's border line
-            // stops at the caption block instead of running on behind the band text. The spaces
-            // widen only the caption's measured extent; they draw nothing.
-            int wantBite = lab.Left - 8 + System.Windows.Forms.TextRenderer.MeasureText(band, grp.Font).Width + 3;
-            string biteText = cap;
-            for (int i = 0; i < 64 && System.Windows.Forms.TextRenderer.MeasureText(biteText, grp.Font).Width < wantBite; i++)
-                biteText += " ";
-            if (grp.Text != biteText) grp.Text = biteText;
+            catch { }
         }
 
         private void H1RefreshVfoDigitColors()
@@ -55322,8 +55513,11 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 txtVFOBSub.ForeColor = H1VfoMainColor(powered, _mox, chkSubVFOBTX.Checked,
                     rx2_enabled && chkEnableMultiRX2.Checked, vfo_text_light_color, vfo_text_dark_color);
 
-            if (h1VFOBandA != null) h1VFOBandA.ForeColor = chkPower.Checked ? band_text_light_color : band_text_dark_color;
-            if (h1VFOBandB != null) h1VFOBandB.ForeColor = chkPower.Checked ? band_text_light_color : band_text_dark_color;
+            // H1 (user 2026-12-12): the cross-band side keeps its red caption colour through this pass
+            if (h1VFOBandA != null) h1VFOBandA.ForeColor = _h1CrossBandSideA ? Color.Red
+                : (chkPower.Checked ? band_text_light_color : band_text_dark_color);
+            if (h1VFOBandB != null) h1VFOBandB.ForeColor = _h1CrossBandSideB ? Color.Red
+                : (chkPower.Checked ? band_text_light_color : band_text_dark_color);
         }
 
         private void showTxSelection()
@@ -55344,6 +55538,10 @@ private readonly int[] _h1BaseFftSize = new int[8];
             // stops) updates the panafall marker the same way a click does.
             Display.TXOnVFOB = chkVFOBTX.Checked || chkSubVFOBTX.Checked;
             Display.TXOnSubVFOB = chkSubVFOBTX.Checked;
+
+            // H1 (user 2026-12-12): the digit-colour pass above resets the band captions; put the
+            // TX / cross-band styling back on top of it.
+            H1UpdateCrossBandGuides(Display.H1RxAudioMask, Display.H1RxTxMask);
 
             H1TracePanelMoves("showTxSelection");
         }

@@ -839,6 +839,12 @@ namespace Thetis
         private static int h1_rx_audio_mask = 0x0F;
         private static int h1_rx_tx_mask = 0x01;
         public static int H1RxAudioMask { get { return h1_rx_audio_mask; } set { h1_rx_audio_mask = value; } }
+
+        // H1 (user 2026-12-12): the audible windows whose band differs from the TX band.
+        // Bit n matches the RX tag bit of window n (1 RX1, 2 SubVFOA, 4 RX2, 8 SubVFOB); the
+        // display paints those RX tags red and as "RX≠".
+        private static int h1_crossband_mask = 0;
+        public static int H1CrossBandMask { get { return h1_crossband_mask; } set { h1_crossband_mask = value; } }
         public static int H1RxTxMask { get { return h1_rx_tx_mask; } set { h1_rx_tx_mask = value; } }
 
         // H1 (user 2026-11-09): the small S-meters at the left edge of the DDC1 and DDC2 cells in the
@@ -924,7 +930,16 @@ namespace Thetis
             float ty = nVerticalShift + top + (Display.H1EightRows ? 56f : 9f);
             float tagStep = 10f;
             if (txSel) H1DrawWindowTag("TX", m_bDX2_h1_tx_edge, l, r, ty);
-            if (rxSel) H1DrawWindowTag("RX", m_bDX2_h1_rx_tag, l, r, txSel ? ty + tagStep : ty);
+            if (rxSel)
+            {
+                // H1 (user 2026-12-12): an audible window on another band than the transmitter
+                // wears a red RX≠ tag - the cross-band cue sits on the window the operator
+                // is listening on.
+                bool xband = ((h1_crossband_mask >> idx) & 1) != 0;
+                SharpDX.Direct2D1.Brush rxBrush = (xband && m_bDX2_h1_xband_tag != null)
+                    ? m_bDX2_h1_xband_tag : m_bDX2_h1_rx_tag;
+                H1DrawWindowTag(xband ? "RX≠" : "RX", rxBrush, l, r, txSel ? ty + tagStep : ty);
+            }
         }
         public static bool SubRX2Enabled
         {
@@ -9201,7 +9216,8 @@ namespace Thetis
         private static SharpDX.Direct2D1.Brush m_bDX2_sub_rx_filter_brush;
         private static SharpDX.Direct2D1.Brush m_bDX2_sub_rx_filter_brush_solid; // H1: a sub window in the audio path draws solid
         private static SharpDX.Direct2D1.Brush m_bDX2_h1_tx_edge;               // H1: the TX window edge + tag
-        private static SharpDX.Direct2D1.Brush m_bDX2_h1_rx_tag;                // H1: the RX tag of a window in the audio path
+        private static SharpDX.Direct2D1.Brush m_bDX2_h1_rx_tag;
+        private static SharpDX.Direct2D1.Brush m_bDX2_h1_xband_tag;             // H1: the RX tag of a cross-band receiver                // H1: the RX tag of a window in the audio path
         private static SharpDX.Direct2D1.Brush m_bDX2_sub_rx_zero_line_pen;
         private static SharpDX.Direct2D1.Brush m_bDX2_tx_filter_pen;
         private static SharpDX.Direct2D1.Brush m_bDX2_cw_zero_pen;
@@ -9609,6 +9625,7 @@ namespace Thetis
             m_bDX2_display_filter_brush_solid = null;
             m_bDX2_h1_tx_edge = null;
             m_bDX2_h1_rx_tag = null;
+            m_bDX2_h1_xband_tag = null;
             m_bDX2_tx_filter_brush = null;
             m_bDX2_m_bTextCallOutActive = null;
             m_bDX2_m_bTextCallOutInactive = null;
@@ -9719,6 +9736,7 @@ namespace Thetis
 
                 m_bDX2_h1_tx_edge = getDXBrushForColour(Color.FromArgb(255, 255, 200, 0)); // H1: the TX window's edge and tag
                 m_bDX2_h1_rx_tag = getDXBrushForColour(Color.FromArgb(255, 120, 255, 140)); // H1: the RX tag of an active receiver
+                m_bDX2_h1_xband_tag = getDXBrushForColour(Color.FromArgb(255, 255, 70, 70)); // H1: the RX tag of a cross-band receiver
 
                 m_bDX2_Red = getDXBrushForColour(Color.Red);
                 m_bDX2_Blue = getDXBrushForColour(Color.Blue);
