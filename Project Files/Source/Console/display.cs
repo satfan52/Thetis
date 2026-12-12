@@ -7330,6 +7330,9 @@ namespace Thetis
                             else if (h1txl > cellW - 2) { h1txr = cellW - 2; h1txl = h1txr - 8; }
                             H1RowSubWinLeft[r] = h1txl;
                             H1RowSubWinRight[r] = h1txr;
+                            // the console's wheel hit test uses the VFOASub/VFOBSub window vars
+                            if (r == 0) { vfoa_sub_win_left = h1txl; vfoa_sub_win_right = h1txr; }
+                            else { vfob_sub_win_left = h1txl; vfob_sub_win_right = h1txr; }
                             H1DrawTxWindow(h1txl, h1txr,
                                 cellW, specH, h1rx, 0, false, y0, false);
                         }

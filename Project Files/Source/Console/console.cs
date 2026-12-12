@@ -45157,6 +45157,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
 
         private TuneLocation TuneHitTest(int x, int y)
         {
+
             _h1TuneCellRx = -1;
             int left, right, top, bottom;
             left = grpVFOA.Left + txtVFOAFreq.Left;
