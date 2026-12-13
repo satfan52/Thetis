@@ -8714,6 +8714,11 @@ namespace Thetis
         // H1 (M2): a spare that has ever been positioned (restored or tuned) keeps its
         // own frequency when the full-window view opens instead of jumping to RX1's centre.
         private readonly bool[] _h1SlicePositioned = new bool[8];
+        // H2 (user 2026-12-13): slice positions restored or changed before the radio/DSP
+        // exists cannot move their DDC; keep the target frequency here and apply it when
+        // the radio is ready, so the cell's band always matches its band selector.
+        private readonly double[] _h1PendingSliceMhz = new double[8];
+        private bool _h1SlicesApplyPending = false;
         private bool _h1SliceEnterInit = false;   // the view's own centre retune is not a position
         // H1 (user 2026-11-09): the strip used to be a 194x92 block, then two slim rows. It is ONE row
         // now (688 x 20) as the user asked: every control over the top of the cell, which leaves the
@@ -8891,8 +8896,11 @@ namespace Thetis
                     HeadlessSliceManager.Instance.SetCtunMode(rx, p[11] == "1");
                     if (positioned)
                     {
-                        HeadlessSliceManager.Instance.SetVFOA(rx, double.Parse(p[1], inv));
+                        double h1RestoredMhz = double.Parse(p[1], inv);
+                        HeadlessSliceManager.Instance.SetVFOA(rx, h1RestoredMhz);
                         _h1SlicePositioned[rx] = true;
+                        _h1PendingSliceMhz[rx] = h1RestoredMhz;
+                        _h1SlicesApplyPending = true;
                     }
                     HeadlessSubRX.State sub = HeadlessSubRX.Get(rx);
                     sub.Enabled = p[12] == "1";
@@ -10260,7 +10268,10 @@ for (int zr = 0; zr < 8; zr++)
                         bool tciOwned = slice.HasConsumer(SliceConsumer.TciAudio) || slice.HasConsumer(SliceConsumer.TciIq);
                         if (tciOwned) _h1SlicePositioned[rx] = true;
                         bool keepPosition = tciOwned || _h1SlicePositioned[rx];
-                        HeadlessSliceManager.Instance.SetVFOA(rx, keepPosition ? slice.FrequencyMHz : centre);
+                        double h1cellMhz = keepPosition ? slice.FrequencyMHz : centre;
+                        HeadlessSliceManager.Instance.SetVFOA(rx, h1cellMhz);
+                        _h1PendingSliceMhz[rx] = h1cellMhz;
+                        _h1SlicesApplyPending = true;
                         // a sub restored from the database has state but no channel yet
                         if (HeadlessSubRX.IsEnabled(rx)) HeadlessSubRX.SetEnabledFromConsole(rx, true);
                         Display.H1RowCentreMHz[rx] = HeadlessSliceManager.Instance.GetDisplayCenterMHz(rx);
@@ -10802,8 +10813,43 @@ for (int zr = 0; zr < 8; zr++)
             catch { }
         }
 
+        // H2 (user 2026-12-13): a restored or newly picked slice position that was set
+        // before the radio existed is applied now that the DDC hardware can move. Runs from
+        // the cell publish timer, which is active while the full-window view is up.
+        private void H1ApplyPendingSlices()
+        {
+            if (!_h1SlicesApplyPending || !cmaster.IsRadioCreated || !Display.H1EightRows) return;
+            _h1SlicesApplyPending = false;
+            bool applied = false;
+            for (int rx = 2; rx < 8; rx++)
+            {
+                double mhz = _h1PendingSliceMhz[rx];
+                if (mhz <= 0.0) continue;
+                _h1PendingSliceMhz[rx] = 0.0;
+                try
+                {
+                    HeadlessSliceManager.Instance.SetVFOA(rx, mhz);
+                    applied = true;
+                }
+                catch (Exception ex) { H1SpacePttTrace("startup: pending slice rx" + rx + " failed: " + ex.Message); }
+            }
+            if (!applied) return;
+            try
+            {
+                if (Display.H1EightRows)
+                {
+                    H1PublishRowBaseSpans();
+                    for (int r = 2; r < 8; r++) H1ApplyCellAnalyserZoom(r);
+                    H1PublishRowScales();
+                }
+            }
+            catch { }
+            H1SpacePttTrace("startup: pending slice positions applied after radio creation");
+        }
+
         private void H1PublishCellMeters()
         {
+            H1ApplyPendingSlices();
             try
             {
                 // H2 A6: when a spare cell holds the transmit tag, its mode/filter changes must
@@ -12414,6 +12460,11 @@ for (int r = 0; r < 8; r++)
                 double mhz = (bse != null && bse.Frequency > 0) ? bse.Frequency : H1DefaultBandFreq(band);
                 DSPMode mode = bse != null ? bse.Mode : DSPMode.LSB;
                 HeadlessSliceManager.Instance.SetVFOA(row, mhz);
+                if (!cmaster.IsRadioCreated)
+                {
+                    _h1PendingSliceMhz[row] = mhz;
+                    _h1SlicesApplyPending = true;
+                }
                 HeadlessSliceManager.Instance.SetMode(row, mode);
                 H1CellSetDefaultFilter(row, mode);
                 H1CellSyncSubToMain(row);   // H1 (user 2026-11-21): the band's mode reaches the sub
