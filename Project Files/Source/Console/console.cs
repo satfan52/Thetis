@@ -12454,11 +12454,15 @@ for (int r = 0; r < 8; r++)
         {
             try
             {
+                HeadlessSlice pre = HeadlessSliceManager.Instance.GetSlice(row);
+                double preMhz = pre != null ? pre.FrequencyMHz : -1.0;
                 BandStackFilter bsf = BandStackManager.GetFilter(band);
                 BandStackEntry bse = bsf != null ? bsf.LastVisited : null;
                 if (bse == null && bsf != null) bse = bsf.First();
                 double mhz = (bse != null && bse.Frequency > 0) ? bse.Frequency : H1DefaultBandFreq(band);
                 DSPMode mode = bse != null ? bse.Mode : DSPMode.LSB;
+                H1SpacePttTrace("h1cs apply: row=" + row + " band=" + band + " stackMhz=" + mhz.ToString("f6")
+                    + " pre=" + preMhz.ToString("f6"));
                 HeadlessSliceManager.Instance.SetVFOA(row, mhz);
                 if (!cmaster.IsRadioCreated)
                 {
@@ -12470,8 +12474,17 @@ for (int r = 0; r < 8; r++)
                 H1CellSyncSubToMain(row);   // H1 (user 2026-11-21): the band's mode reaches the sub
                 H1AutoZoomCellIfEnabled(row);   // H2: tag-fit auto zoom follows the band/mode
                 H1PublishRowScales();   // H1 (user 2026-11-21): the new band's scale
+                HeadlessSlice post = HeadlessSliceManager.Instance.GetSlice(row);
+                H1SpacePttTrace("h1cs apply done: row=" + row + " post="
+                    + (post != null ? post.FrequencyMHz.ToString("f6") : "-1")
+                    + " selIdx=" + (h1cellStrips[row] != null && h1cellStrips[row].Band != null
+                        ? h1cellStrips[row].Band.SelectedIndex.ToString() : "-1"));
             }
-            catch { }
+            catch (Exception ex)
+            {
+                H1SpacePttTrace("h1cs apply FAILED: row=" + row + " band=" + band + " " + ex.GetType().Name
+                    + ": " + ex.Message);
+            }
         }
 
         // H1 (M2): a mode change loads a mode-appropriate passband (the console's own
