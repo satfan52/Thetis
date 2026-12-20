@@ -6015,6 +6015,54 @@ private void handleTXFilterBandEx(string[] args)
         {
             sendTXProfiles();
         }
+
+        // P2: run the whole tick inquiry/mutation on the console UI thread.
+        // consoleThreadSafe only marshals the accessor; reading or writing the
+        // WinForms tick checkboxes from the socket thread would race the GUI.
+        private void RunOnConsole(Action<Console> action)
+        {
+            Console c = _console;
+            if (c == null || c.IsDisposed) return;
+            try
+            {
+                if (c.InvokeRequired) c.Invoke(action, c);
+                else action(c);
+            }
+            catch { }
+        }
+
+        // P2: TCI TX source selection - mirrors the normal view's four TX ticks.
+        // tx_source:<family>,<sub>  with family 0 = VFO A / SubVFO A, 1 = VFO B / SubVFO B.
+        private void handleTxSource(string[] args)
+        {
+            if (args != null && args.Length >= 2
+                && int.TryParse(args[0], out int fam) && int.TryParse(args[1], out int sub)
+                && (fam == 0 || fam == 1) && (sub == 0 || sub == 1))
+            {
+                RunOnConsole(c => c.H1SetTxSource(fam, sub == 1));
+            }
+            int outFam = 0;
+            bool outSub = false;
+            RunOnConsole(c => c.H1GetTxSource(out outFam, out outSub));
+            sendTextFrame($"tx_source:{outFam},{(outSub ? 1 : 0)};");
+            SendTxFrequencyNow();
+        }
+
+        private void SendTxFrequencyNow()
+        {
+            long hz = 0;
+            Band band = Band.FIRST;
+            bool rx2 = false;
+            bool vfob = false;
+            RunOnConsole(c =>
+            {
+                hz = (long)(c.TXFreq * 1e6);
+                band = c.TXBand;
+                rx2 = c.RX2Enabled;
+                vfob = c.VFOBTX;
+            });
+            sendTXFrequencyChanged(hz, band, rx2, vfob);
+        }
         private void handleShutdown()
         {
             if (consoleThreadSafe.InvokeRequired)
@@ -6515,6 +6563,9 @@ private void handleTXFilterBandEx(string[] args)
                     case "tx_profile_ex":
                         handleTXProfile(args); // bespoke thetis cmd to select tx profile
                         break;
+                    case "tx_source":
+                        handleTxSource(args);
+                        break;
                     case "calibration_ex":
                         handleCalibration(args); // bespoke thetis cmd to get calibration data
                         break;
@@ -6600,6 +6651,12 @@ private void handleTXFilterBandEx(string[] args)
                     case "tx_profile_ex":
                         string[] tmpArgs = new string[0];
                         handleTXProfile(tmpArgs); // bespoke thetis cmd to select tx profile
+                        break;
+                    case "tx_frequency":
+                        SendTxFrequencyNow();
+                        break;
+                    case "tx_source":
+                        handleTxSource(null);
                         break;
                 }
             }

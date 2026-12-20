@@ -12487,6 +12487,53 @@ for (int r = 0; r < 8; r++)
             }
         }
 
+        // P2: TCI TX-source selection - the normal view's four TX ticks.
+        // family 0 = VFO A / SubVFO A, family 1 = VFO B / SubVFO B.
+        public void H1SetTxSource(int family, bool sub)
+        {
+            if (family != 0 && family != 1) return;
+            if (family == 1 && !rx2_enabled) return;
+            if (family == 0)
+            {
+                if (sub) chkSubVFOATX.Checked = true;
+                else chkVFOATX.Checked = true;
+                return;
+            }
+            if (sub)
+            {
+                // arm SPLT first: the SubVFOB tick handler rejects a programmatic
+                // arm while neither SPLT nor a running SubRX2 is behind it.
+                if (!chkVFOSplit.Checked) chkVFOSplit.Checked = true;
+                chkSubVFOBTX.Checked = true;
+            }
+            else chkVFOBTX.Checked = true;
+        }
+
+        public void H1GetTxSource(out int family, out bool sub)
+        {
+            family = 0; sub = false;
+            if (rx2_enabled && chkSubVFOBTX.Checked) { family = 1; sub = true; return; }
+            if (chkVFOBTX.Checked) { family = 1; sub = false; return; }
+            if (chkSubVFOATX.Checked) { family = 0; sub = true; return; }
+            if (chkVFOATX.Checked) { family = 0; sub = false; return; }
+            // no tick armed (e.g. a spare holds the TX tag): infer from the TX frequency.
+            // Prefer the main VFO by default when frequencies tie (e.g. RX2 off) and
+            // only report a sub tick when SPLIT is really armed.
+            double tx = TXFreq;
+            if (chkVFOSplit.Checked)
+            {
+                if (Math.Abs(tx - VFOASubFreq) < 1e-5) { family = 0; sub = true; }
+                else if (rx2_enabled && VFOBSubInUse && Math.Abs(tx - VFOBSubFreq) < 1e-5) { family = 1; sub = true; }
+            }
+            else
+            {
+                if (Math.Abs(tx - VFOAFreq) < 1e-5) { family = 0; sub = false; }
+                else if (rx2_enabled && Math.Abs(tx - VFOBFreq) < 1e-5) { family = 1; sub = false; }
+                else if (Math.Abs(tx - VFOASubFreq) < 1e-5) { family = 0; sub = true; }
+                else if (rx2_enabled && VFOBSubInUse && Math.Abs(tx - VFOBSubFreq) < 1e-5) { family = 1; sub = true; }
+            }
+        }
+
         // P1: headless TCI band command entry (H1CellApplyBand is private).
         public void H1TciApplyBand(int row, Band band)
         {

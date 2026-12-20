@@ -1251,6 +1251,13 @@ class MiniTCI(tk.Tk):
         self.tx_rms_w = 0.0
         self.tx_peak_w = 0.0
         self.tx_swr = 1.0
+        # P2: TX VFO selection (the normal view's four TX ticks) and the
+        # authoritative TX frequency read back from the server.
+        self.tx_source_family = 0          # 0 = A side, 1 = B side
+        self.tx_source_sub = False         # True = sub VFO tick
+        self.tx_freq_hz = None             # last tx_frequency echo
+        self.tx_band = ""                  # e.g. "40m" from tx_frequency_ex
+        self._tx_freq_echo_hz = None
         self.rx_meter_avg = {}
         self.rx_meter_peak = {}
         self.tune_step_hz = 50
@@ -2375,7 +2382,22 @@ class MiniTCI(tk.Tk):
         self.sm_avg_lbl.pack(side="left", padx=(8, 0))
 
     def _build_tx_extras(self, parent):
-        """P0: normal-window TX controls (filter, profile, monitor, meter)."""
+        """P0/P2: normal-window TX controls (TX VFO, filter, profile, monitor, meter)."""
+        ts = self._row(parent, top=5)
+        ttk.Label(ts, text="TX VFO:").pack(side="left", padx=(2, 2))
+        self.tx_source_var = tk.StringVar(value="VFO A")
+        self.tx_source_box = ttk.Combobox(ts, textvariable=self.tx_source_var, width=14,
+                                          state="readonly",
+                                          values=["VFO A", "SubVFO A", "VFO B", "SubVFO B"])
+        self.tx_source_box.pack(side="left")
+        self.tx_source_box.bind("<<ComboboxSelected>>", self._tx_source_selected)
+        self.tx_freq_lbl = tk.Label(ts, text="TX -", bg=C["panel"], fg=C["dim"],
+                                    font=("Consolas", 10, "bold"))
+        self.tx_freq_lbl.pack(side="left", padx=(10, 0))
+        self.tx_xb_lbl = tk.Label(ts, text="", bg=C["panel"], fg=C["red"],
+                                  font=("Segoe UI", 10, "bold"))
+        self.tx_xb_lbl.pack(side="left", padx=(4, 0))
+
         tf = self._row(parent, top=5)
         ttk.Label(tf, text="TX filter lo/hi:").pack(side="left", padx=(2, 2))
         self.tx_filter_lo_entry = ttk.Entry(tf, width=6)
@@ -2668,6 +2690,100 @@ class MiniTCI(tk.Tk):
         except (ValueError, tk.TclError):
             self.tune_step_hz = 50
 
+    # ---------------- P2: TX VFO selection / TX frequency ----------------
+    TX_SOURCE_FULL = ["VFO A", "SubVFO A", "VFO B", "SubVFO B"]
+    TX_SOURCE_HEADLESS = ["This RX (main)", "This RX (sub)"]
+
+    def _tx_source_choices(self):
+        return self.TX_SOURCE_FULL if getattr(self, "_is_full_tci", False) else self.TX_SOURCE_HEADLESS
+
+    def _tx_source_index(self):
+        fam = 1 if getattr(self, "tx_source_family", 0) else 0
+        sub = 1 if getattr(self, "tx_source_sub", False) else 0
+        if not getattr(self, "_is_full_tci", False):
+            return sub
+        return fam * 2 + sub
+
+    def _update_tx_source_choices(self):
+        try:
+            choices = self._tx_source_choices()
+            if tuple(self.tx_source_box.cget("values")) != tuple(choices):
+                self.tx_source_box.config(values=choices)
+            idx = self._tx_source_index()
+            if idx < 0 or idx >= len(choices):
+                idx = 0
+            if self.tx_source_var.get() != choices[idx]:
+                self.tx_source_var.set(choices[idx])
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _tx_source_selected(self, *_a):
+        if not self.connected:
+            return
+        idx = self.tx_source_box.current()
+        if idx < 0:
+            return
+        if not self._is_full_tci:
+            # headless: only this slice's main (0,0) and sub (0,1) exist
+            idx = 1 if idx == 1 else 0
+            fam, sub = 0, idx
+        else:
+            fam, sub = idx // 2, idx % 2
+        self.send(f"tx_source:{fam},{sub};")
+        self.logprint(f"TX VFO -> {self.tx_source_box.get()}")
+        self.after(150, self._query_tx_state)
+
+    def _query_tx_state(self):
+        if not self.connected:
+            return
+        try:
+            self.send("tx_source;")
+            self.send("tx_frequency;")
+        except Exception:
+            pass
+
+    def _derive_tx_freq(self):
+        """TX frequency known from local state, or None when only the server knows."""
+        try:
+            if getattr(self, "tx_source_sub", False):
+                return int(self.sub_hz) if self.sub_hz else None
+            if getattr(self, "_is_full_tci", False) and getattr(self, "tx_source_family", 0) == 1:
+                if getattr(self, "_trx_idx", 0) == 1:
+                    return int(self.freq_hz)      # TRX 1 = RX2's VFO B
+                return getattr(self, "_tx_freq_echo_hz", None)   # RX1's B family = RX2 frequencies
+            return int(self.freq_hz)
+        except (TypeError, ValueError):
+            return None
+
+    def _update_tx_freq_local(self):
+        hz = self._derive_tx_freq()
+        if hz:
+            self.tx_freq_hz = int(hz)
+            # keep the band marker in step with local tuning; the next
+            # tx_frequency_ex echo is authoritative for server-side band names.
+            try:
+                self.tx_band = self._band_for_freq(self.tx_freq_hz) or self.tx_band
+            except Exception:
+                pass
+        self._update_tx_freq_label()
+
+    def _update_tx_freq_label(self):
+        try:
+            hz = getattr(self, "tx_freq_hz", None)
+            if not hz:
+                self.tx_freq_lbl.config(text="TX -", fg=C["dim"])
+                self.tx_xb_lbl.config(text="")
+                return
+            self.tx_freq_lbl.config(text=f"TX {hz / 1e6:.6f}", fg=C["fg"])
+            txb = getattr(self, "tx_band", "") or self._band_for_freq(hz) or ""
+            rxb = self._band_for_freq(self.freq_hz) or ""
+            if txb and rxb and txb.lower() != rxb.lower():
+                self.tx_xb_lbl.config(text="\u2260")   # cross-band TX marker (normal view parity)
+            else:
+                self.tx_xb_lbl.config(text="")
+        except (tk.TclError, AttributeError, TypeError):
+            pass
+
     # ---------------- P0: TX filter / profile / monitor / meter ----------------
     def _tx_filter_ui_sync(self, lo, hi):
         try:
@@ -2913,6 +3029,44 @@ class MiniTCI(tk.Tk):
                 self.mon_db = db
                 self.mon_vol_var.set(db)
                 self._update_mon_label()
+                return True
+            if k == "tx_source":
+                p = str(v).split(",")
+                if len(p) >= 2:
+                    fam = int(p[0])
+                    sub = int(p[1]) != 0
+                    if not getattr(self, "_is_full_tci", False):
+                        fam = 0
+                    self.tx_source_family = 1 if fam == 1 else 0
+                    self.tx_source_sub = sub
+                    self._update_tx_source_choices()
+                    self._split_set(sub)
+                    self._update_tx_freq_local()
+                return True
+            if k == "tx_frequency":
+                try:
+                    hz = int(float(str(v).strip()))
+                    self._tx_freq_echo_hz = hz
+                    self.tx_freq_hz = hz
+                    self._update_tx_freq_label()
+                except (ValueError, TypeError):
+                    pass
+                return True
+            if k == "tx_frequency_ex":
+                p = str(v).split(",")
+                try:
+                    hz = int(float(p[0]))
+                    self._tx_freq_echo_hz = hz
+                    self.tx_freq_hz = hz
+                    if len(p) >= 2:
+                        b = p[1].strip().lower()
+                        if b.startswith("b"):
+                            b = b[1:]
+                        if b:
+                            self.tx_band = b
+                    self._update_tx_freq_label()
+                except (ValueError, TypeError, IndexError):
+                    pass
                 return True
             if k == "rx_channel_sensors_ex":
                 p = str(v).split(",")
@@ -3369,7 +3523,7 @@ class MiniTCI(tk.Tk):
         The RX filter must NOT be used here: DIGL/DIGU RX filters are centred on
         the 2210/1500 Hz click-tune offsets while the TX filter is simply
         -high..-low / low..high."""
-        mode = self.mode if mode is None else mode
+        mode = (self.sub_mode if getattr(self, "tx_source_sub", False) else self.mode) if mode is None else mode
         lo, hi = raw if raw is not None else self.tx_filter_raw
         lo, hi = sorted((abs(float(lo)), abs(float(hi))))
         hi = max(hi, lo + 100.0)
@@ -3388,6 +3542,9 @@ class MiniTCI(tk.Tk):
         crosshairs: the RXn window when SPLIT is off, the SubRXn window when SPLIT
         is on (the sub frequency is known even while SUB itself is off)."""
         edges = self._tx_filter_edges()
+        hz = getattr(self, "tx_freq_hz", None)
+        if hz:
+            return (hz, edges[0], edges[1])
         if self.split and self.sub_hz:
             return (self.sub_hz, edges[0], edges[1])
         return (self.freq_hz, edges[0], edges[1])
@@ -3905,6 +4062,9 @@ class MiniTCI(tk.Tk):
             self._apply_audio_selection(force=True)
             # ---- P0: capability gating + normal-window parity queries ----
             self._apply_capabilities()
+            self._update_tx_source_choices()
+            self.send("tx_source;")
+            self.send("tx_frequency;")
             if self._is_full_tci:
                 self.send(f"band:{self._rx_index()};")
                 self.send("mute;")
@@ -4019,6 +4179,21 @@ class MiniTCI(tk.Tk):
             try:
                 self.send("amp_state;")
                 self.send("mfj_state;")
+            except Exception:
+                pass
+
+        # P2: TX source/frequency follow console tick changes and tuning.
+        if self.connected and time.time() - getattr(self, "_tx_poll_last", 0.0) > 2.0:
+            self._tx_poll_last = time.time()
+            try:
+                self.send("tx_source;")
+                self.send("tx_frequency;")
+            except Exception:
+                pass
+        if time.time() - getattr(self, "_tx_ui_last", 0.0) > 0.25:
+            self._tx_ui_last = time.time()
+            try:
+                self._update_tx_freq_local()
             except Exception:
                 pass
 
@@ -4905,7 +5080,9 @@ class MiniTCI(tk.Tk):
         # SPLIT and SUB are independent: SPLIT on with SUB off is valid (the
         # transmitter moves to the sub frequency; the sub passband stays hidden).
         self.send(f"split_enable:0,{str(want).lower()};")
-        # state applied on server echo
+        # state applied on server echo; refresh the TX source/frequency as the
+        # split choice moves the TX tick on the server
+        self.after(300, self._query_tx_state)
 
     # ---- SubVFOA: its OWN DSP chain ----------------------------------------
     # The sub runs in VFO A's slice, one DDC, but it has its own mode, filter and

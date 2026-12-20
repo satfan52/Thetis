@@ -1136,6 +1136,23 @@ namespace Thetis
             _server.BroadcastText($"band:{rx},{name};");
         }
 
+        // P2: the transmit frequency this headless slice resolves to (main or its
+        // sub VFO, per the per-port TX source), in both 50001 frame shapes.
+        private void HSendTxFrequency()
+        {
+            int rxS = _server.BaseRxIndex;
+            var sl = HeadlessSliceManager.Instance.GetSlice(rxS);
+            if (sl == null) return;
+            bool useSub = TxArbiter.GetRxTxSource(rxS);
+            double txMHz = TxArbiter.TxFrequencyFor(rxS, sl.FrequencyMHz);
+            long hz = (long)Math.Round(txMHz * 1e6);
+            Band band = Band.FIRST;
+            try { band = BandStackManager.GetNearestBandForFrequency(txMHz, false, false); } catch { }
+            string b = band != Band.FIRST ? BandStackManager.BandToString(band).ToLowerInvariant() : "b0m";
+            SendTextFrame($"tx_frequency:{hz};");
+            SendTextFrame($"tx_frequency_ex:{hz},{b},{(rxS == 1 ? "true" : "false")},{(useSub ? "true" : "false")};");
+        }
+
         public bool WantsAudio(int trx)
         {
             if (trx < 0 || trx > 1) return false;
@@ -2201,7 +2218,11 @@ case "sub_follow":
                             {
                                 var slice = HeadlessSliceManager.Instance.GetSlice(rx);
                                 double freq = slice != null ? slice.FrequencyMHz : 14.074;
-                                DSPMode mode = slice != null ? slice.Mode : DSPMode.DIGU;
+                                // P2: a TX source on the sub VFO transmits in the sub's mode.
+                                DSPMode mode = slice != null
+                                    ? (TxArbiter.GetRxTxSource(rx) && HeadlessSubRX.IsEnabled(rx)
+                                        ? HeadlessSubRX.Get(rx).Mode : slice.Mode)
+                                    : DSPMode.DIGU;
 
                                 bool granted = TxArbiter.Instance.RequestDigitalTx(rx, freq, mode);
                                 _isTransmitting = granted;
@@ -2268,7 +2289,11 @@ case "sub_follow":
                             {
                                 var slice = HeadlessSliceManager.Instance.GetSlice(rx);
                                 double freq = slice != null ? slice.FrequencyMHz : 14.074;
-                                DSPMode mode = slice != null ? slice.Mode : DSPMode.DIGU;
+                                // P2: a TX source on the sub VFO transmits in the sub's mode.
+                                DSPMode mode = slice != null
+                                    ? (TxArbiter.GetRxTxSource(rx) && HeadlessSubRX.IsEnabled(rx)
+                                        ? HeadlessSubRX.Get(rx).Mode : slice.Mode)
+                                    : DSPMode.DIGU;
 
                                 bool granted = TxArbiter.Instance.RequestDigitalTx(rx, freq, mode);
                                 _isTransmitting = granted;
@@ -2337,6 +2362,10 @@ case "sub_follow":
                                     _server.BroadcastText("subrx:0,true;");
                                 }
                                 TxArbiter.SplitEnabled = en;
+                                // P2: keep a per-port source so tx_source overrides are
+                                // not clobbered by the legacy global split flag, and a
+                                // split_enable still steers THIS port's transmit VFO.
+                                TxArbiter.SetRxTxSource(_server.BaseRxIndex, en);
                             }
                             _server.BroadcastText($"split_enable:{seTrx},{TxArbiter.SplitEnabled.ToString().ToLowerInvariant()};");
                         }
@@ -2824,6 +2853,24 @@ case "sub_follow":
                         }
                         break;
 
+                    case "tx_source":
+                        {
+                            int rxS = _server.BaseRxIndex;
+                            if (args.Length >= 2 && int.TryParse(args[0], out int fam)
+                                && int.TryParse(args[1], out int sub) && (sub == 0 || sub == 1))
+                            {
+                                // a headless port has only its own main and sub VFO; the
+                                // 50001 B-family bits are not available here.
+                                if (fam == 0) TxArbiter.SetRxTxSource(rxS, sub == 1);
+                            }
+                            bool useSub = TxArbiter.GetRxTxSource(rxS);
+                            SendTextFrame($"tx_source:0,{(useSub ? 1 : 0)};");
+                            HSendTxFrequency();
+                        }
+                        break;
+                    case "tx_frequency":
+                        HSendTxFrequency();
+                        break;
                     case "band":
                         {
                             int rxBand = _server.BaseRxIndex;

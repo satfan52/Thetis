@@ -37,11 +37,34 @@ namespace Thetis
             get { return _splitEnabled; }
             set { _splitEnabled = value; }
         }
+        // P2: per-slice TX source. An explicit entry overrides the legacy global
+        // SplitEnabled for that rx; ports without an entry keep the old behaviour.
+        private static readonly object _sourceLock = new object();
+        private static readonly System.Collections.Generic.Dictionary<int, bool> _rxUseSub = new System.Collections.Generic.Dictionary<int, bool>();
+
+        public static void SetRxTxSource(int rx, bool useSub)
+        {
+            lock (_sourceLock) { _rxUseSub[rx] = useSub; }
+        }
+
+        public static bool GetRxTxSource(int rx)
+        {
+            lock (_sourceLock)
+            {
+                if (_rxUseSub.TryGetValue(rx, out bool useSub)) return useSub;
+            }
+            return _splitEnabled;
+        }
 
         /// <summary>Branch H1: frequency the transmitter should use for this digital TX.</summary>
         public static double TxFrequencyFor(int rx, double mainFreqMHz)
         {
-            if (_splitEnabled)
+            bool useSub;
+            lock (_sourceLock)
+            {
+                if (!_rxUseSub.TryGetValue(rx, out useSub)) useSub = _splitEnabled;
+            }
+            if (useSub)
             {
                 long subHz = HeadlessSubRX.GetFreq(rx);
                 if (subHz > 0) return subHz / 1e6;
