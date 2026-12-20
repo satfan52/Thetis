@@ -24836,8 +24836,15 @@ for (int r = 0; r < 8; r++)
                     break;
                 default:
                     NetworkIO.VFOfreq(0, rx1_dds_freq_mhz, 0);
-                    NetworkIO.VFOfreq(1, rx1_dds_freq_mhz, 0);
-                    NetworkIO.VFOfreq(2, rx1_dds_freq_mhz, 0);
+                    // H2: with the 8-DDC Red Pitaya mapping DDC1/DDC2 are RX3/RX4,
+                    // not extra RX1 tuners. Writing RX1's frequency to them on every
+                    // RX1 tune clobbered the independent spare receivers (RX3 at 80m
+                    // then received RX1's 40m). Only DDC0 belongs to RX1 here.
+                    if (NetworkIO.NumReceivers < 8)
+                    {
+                        NetworkIO.VFOfreq(1, rx1_dds_freq_mhz, 0);
+                        NetworkIO.VFOfreq(2, rx1_dds_freq_mhz, 0);
+                    }
                     break;
             }
 
