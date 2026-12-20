@@ -5998,12 +5998,13 @@ private void handleTXFilterBandEx(string[] args)
                                 {
                                     if (args == null || args.Length < 1) return;
                                     if (!int.TryParse(args[0], out int rx)) return;
-                                    if (args.Length == 1)   // H1: read the current sub frequency (rx 1 = RX2's own sub)
+                                    if (args.Length == 1)   // H2: rx0 = RX1's SubVFOA, rx1 = RX2's SubVFOB
                                     {
-                                    	double cur = rx == 1 ? consoleThreadSafe.VFOBSubFreq
-                                    	                    : (consoleThreadSafe.RX2Enabled ? consoleThreadSafe.VFOASubFreq : consoleThreadSafe.VFOBFreq);
+                                    	// H2: RX2 being off does NOT make VFO B the RX1 sub - H2 has a
+                                    	// separate SubVFOA (VFOASubFreq), shared by normal/full/MiniTCI.
+                                    	double cur = rx == 1 ? consoleThreadSafe.VFOBSubFreq : consoleThreadSafe.VFOASubFreq;
                                     	if (cur > 0)
-                                    	    sendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                    	   sendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                                     	        "vfoasub:{0},{1};", rx, (long)Math.Round(cur * 1e6)));
                                     	return;
                                     }
@@ -6011,17 +6012,23 @@ private void handleTXFilterBandEx(string[] args)
                                     if (!long.TryParse(args[1], out long freqHz)) return;
                                     double freqMHz = freqHz / 1e6;
                                     freqMHz = Math.Round(freqMHz, 6);
+                                    double appliedMHz = 0;
                                     if (consoleThreadSafe != null)
                                     {
                                         if (rx == 1)
                                         	consoleThreadSafe.VFOBSubFreq = freqMHz;   // H1: RX2's own sub receiver
-                                        else if (consoleThreadSafe.RX2Enabled)
-                                            consoleThreadSafe.VFOASubFreq = freqMHz;  // sub-channel within RX1
                                         else
-                                            consoleThreadSafe.VFOBFreq = freqMHz;      // dual-VFO = sub-channel when RX2 off
+                                            consoleThreadSafe.VFOASubFreq = freqMHz;  // H2: RX1's SubVFOA, RX2 on or off
+                                        try
+                                        {
+                                            appliedMHz = rx == 1 ? consoleThreadSafe.VFOBSubFreq : consoleThreadSafe.VFOASubFreq;
+                                        }
+                                        catch { appliedMHz = 0; }
                                     }
+                                    // Echo the value the console actually took (clamped by VFOASubUpdate).
+                                    long echoHz = appliedMHz > 0 ? (long)Math.Round(appliedMHz * 1e6) : freqHz;
                                     sendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "vfoasub:{0},{1};", rx, freqHz));
+                                        "vfoasub:{0},{1};", rx, echoHz));
                                 }
         private void sendTXProfile(string prof)
         {
