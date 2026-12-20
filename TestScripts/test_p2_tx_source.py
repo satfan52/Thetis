@@ -80,7 +80,12 @@ def main():
         app._handle({"tx_source": "1,1"})
         check("sub-VFO B echo selects the combo", app.tx_source_var.get(), "SubVFO B")
         check("sub-VFO B echo state", (app.tx_source_family, app.tx_source_sub), (1, True))
-        check("sub TX makes SPLIT lit", app.split, True)
+        check("tx_source echo does not drive SPLIT", app.split, False)
+        app._handle({"split_enable": "0,true"})
+        check("split_enable:0,true lights SPLIT", app.split, True)
+        app._handle({"split_enable": "1,false"})
+        check("split_enable for RX2 ignored on TRX0", app.split, True)
+        check("sub TX with split_enable lit", app.split, True)
         app._handle({"tx_frequency_ex": "7055000,b40m,true,true"})
         check("tx_frequency_ex sets readout", app.tx_freq_lbl.cget("text"), "TX 7.055000")
         check("tx_frequency_ex sets band", app.tx_band, "40m")
@@ -101,6 +106,7 @@ def main():
         check("TX edges follow sub mode when TX on sub", edges_sub[0] == edges_main[0], False)
 
         # ---------- tx_source echo back to VFO A and tx_frequency base frame ----------
+        app._handle({"split_enable": "0,false"})
         app._handle({"tx_source": "0,0", "tx_frequency": "7074000"})
         check("VFO A echo", (app.tx_source_var.get(), app.tx_source_sub, app.split), ("VFO A", False, False))
         check("tx_frequency sets readout", app.tx_freq_lbl.cget("text"), "TX 7.074000")
@@ -129,6 +135,56 @@ def main():
         check("local TX derive on sub", app.tx_freq_hz, 7_076_000)
         tw = app._tx_window()
         check("TX window derives from sub_hz", tw[0], 7_076_000)
+
+        # ---------- SUB state sync is channel-addressed (RX1 vs RX2 frame) ----------
+        app._is_full_tci = True
+        app._trx_idx = 0
+        app.sub_enabled = False
+        app._handle({"rx_channel_enable": "0,1,true"})
+        check("RX1 sub on echo", app.sub_enabled, True)
+        app._handle({"rx_channel_enable": "1,1,false"})
+        check("RX2 sub echo ignored on TRX0", app.sub_enabled, True)
+        app._handle({"rx_channel_enable": "0,1,false"})
+        check("RX1 sub off echo", app.sub_enabled, False)
+        sent.clear()
+        app._poll_console_state()
+        check("TRX0 sync polls RX1 sub", "rx_channel_enable:0,1;" in sent, True)
+        check("TRX0 sync polls split", "split_enable:0;" in sent, True)
+        check("TRX0 sync polls tx source/frequency", ("tx_source;" in sent and "tx_frequency;" in sent), True)
+        app._trx_idx = 1
+        sent.clear()
+        app._poll_console_state()
+        check("TRX1 sync polls RX2 sub", "rx_channel_enable:1,1;" in sent, True)
+        check("TRX1 sync polls split", "split_enable:1;" in sent, True)
+        app.sub_enabled = False
+        app.split = False
+        app._handle({"rx_channel_enable": "0,1,true"})
+        check("RX1 sub echo ignored on TRX1", app.sub_enabled, False)
+        app._handle({"rx_channel_enable": "1,1,true"})
+        check("RX2 sub on echo on TRX1", app.sub_enabled, True)
+        app._handle({"split_enable": "0,true"})
+        check("RX1 split echo ignored on TRX1", app.split, False)
+        app._handle({"split_enable": "1,true"})
+        check("RX2 split echo on TRX1", app.split, True)
+        app.sub_enabled = False
+        app.split = False
+        app._trx_idx = 0
+
+        # ---------- SPLIT on SubVFOA (RX2 off): server echo beats the legacy vfoasub GET ----------
+        app._is_full_tci = True
+        app._trx_idx = 0
+        app.freq_hz = 7_169_163
+        app.sub_hz = 7_148_453          # vfoasub:0 returns VFOBFreq while RX2 is off
+        app._handle({"tx_frequency_ex": "7128335,b40m,false,false"})
+        app._handle({"tx_source": "0,1"})
+        app._handle({"split_enable": "0,true"})
+        for _ in range(4):
+            app._update_tx_freq_local()
+        check("SPLIT SubVFOA TX window uses server echo, not vfoasub", app.tx_freq_hz, 7_128_335)
+        check("SPLIT SubVFOA window stable", app._tx_window()[0], 7_128_335)
+        check("SPLIT state comes from split_enable", app.split, True)
+        app._handle({"split_enable": "0,false"})
+        check("SPLIT off from split_enable", app.split, False)
 
         # ---------- 50001 cross-receiver TX ticks: TRX0 with RX2 SubVFOB ----------
         app._is_full_tci = True

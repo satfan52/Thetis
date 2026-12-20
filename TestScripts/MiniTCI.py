@@ -2739,31 +2739,52 @@ class MiniTCI(tk.Tk):
         try:
             self.send("tx_source;")
             self.send("tx_frequency;")
+            if getattr(self, "_is_full_tci", False):
+                self.send(f"rx_channel_enable:{self._rx_index()},1;")
+                self.send(f"split_enable:{self._rx_index()};")
+        except Exception:
+            pass
+
+    def _poll_console_state(self):
+        """H2 sync: mirror the console's RX1 SUB and SPLIT toggles on 50001.
+
+        Normal-window Thetis and MiniTCI/TRX0 are two front-ends of the same
+        checkboxes. MiniTCI commands set the console immediately; the console's
+        own SUB toggle has no TCI push frame, so poll the authoritative GETs
+        (plus tx_source/tx_frequency) at 0.5 s. The echoes update SUB, SPLIT,
+        the TX VFO combo and the TX window.
+        """
+        if not self.connected:
+            return
+        try:
+            self.send("tx_source;")
+            self.send("tx_frequency;")
+            if getattr(self, "_is_full_tci", False):
+                self.send(f"rx_channel_enable:{self._rx_index()},1;")
+                self.send(f"split_enable:{self._rx_index()};")
         except Exception:
             pass
 
     def _derive_tx_freq(self):
-        """TX frequency known from local state, or None when only the server knows.
+        """TX frequency for the window/readout, or None when only the server knows.
 
-        On 50001 the four TX ticks are global: family 0 (VFO A / SubVFOA) belongs
-        to RX1 and family 1 (VFO B / SubVFOB) to RX2. A client showing RX1 (TRX 0)
-        only knows RX1's VFO A and SubVFOA; RX2's VFO B / SubVFOB frequencies come
-        from the server's tx_frequency echo. Deriving SubVFOB from the RX1 sub
-        frequency made the TX window jump between the two on every poll.
+        On 50001 the four TX ticks are global and the console can hold a
+        SubVFOA frequency, a VFO B frequency and a SubVFOB frequency at once
+        (RX2 on/off changes which one the legacy vfoasub GET reports). The
+        server's tx_frequency echo is the authoritative TX frequency, so for
+        full TCI it is always used when present; local VFOs are only a fallback
+        until the first echo arrives. Headless ports keep the per-slice local
+        main/sub derivation.
         """
         try:
-            sub = bool(getattr(self, "tx_source_sub", False))
-            fam = 1 if getattr(self, "tx_source_family", 0) else 0
             echo = getattr(self, "_tx_freq_echo_hz", None)
-            if not getattr(self, "_is_full_tci", False):
+            sub = bool(getattr(self, "tx_source_sub", False))
+            if getattr(self, "_is_full_tci", False):
+                if echo:
+                    return int(echo)
                 if sub:
-                    return int(self.sub_hz) if self.sub_hz else echo
+                    return int(self.sub_hz) if self.sub_hz else None
                 return int(self.freq_hz)
-            my_rx = 1 if getattr(self, "_trx_idx", 0) == 1 else 0
-            side_rx = 1 if fam == 1 else 0
-            if my_rx != side_rx:
-                # the other receiver's VFOs are only known to the server
-                return echo
             if sub:
                 return int(self.sub_hz) if self.sub_hz else echo
             return int(self.freq_hz)
@@ -3055,7 +3076,9 @@ class MiniTCI(tk.Tk):
                     self.tx_source_family = 1 if fam == 1 else 0
                     self.tx_source_sub = sub
                     self._update_tx_source_choices()
-                    self._split_set(sub)
+                    # SPLIT is its own server state (split_enable echo/poll); do
+                    # not derive it from the tick here - the two arrive through
+                    # different channels and used to fight over the button.
                     self._update_tx_freq_local()
                 return True
             if k == "tx_frequency":
@@ -4197,12 +4220,14 @@ class MiniTCI(tk.Tk):
             except Exception:
                 pass
 
-        # P2: TX source/frequency follow console tick changes and tuning.
-        if self.connected and time.time() - getattr(self, "_tx_poll_last", 0.0) > 2.0:
+        # P2/H2: TX source, TX frequency, SUB and SPLIT follow the console.
+        # Full TCI: 0.5 s (console SUB/SPLIT toggles have no push frame). Headless:
+        # 2 s (subrx_state has its own faster poll).
+        _sync_dt = 0.5 if getattr(self, "_is_full_tci", False) else 2.0
+        if self.connected and time.time() - getattr(self, "_tx_poll_last", 0.0) > _sync_dt:
             self._tx_poll_last = time.time()
             try:
-                self.send("tx_source;")
-                self.send("tx_frequency;")
+                self._poll_console_state()
             except Exception:
                 pass
         if time.time() - getattr(self, "_tx_ui_last", 0.0) > 0.25:
@@ -4357,14 +4382,21 @@ class MiniTCI(tk.Tk):
                     pass
                 continue
             if k == "rx_channel_enable" and v:
-                # 50001: rx_channel_enable:0,1,<bool> — sub-channel on/off
+                # 50001: rx_channel_enable:<rx>,<chan>,<bool> — CHANNEL-ADDRESSED.
+                # The banner carries RX1 and RX2; a TRX0 client must ignore RX2's
+                # sub (and vice versa), or the last (RX2 off) frame always wins.
                 p = str(v).split(",")
-                if len(p) >= 3 and p[1] == "1":
-                    st = p[2].strip().lower() == "true"
-                    if st != self.sub_enabled:
-                        self.sub_enabled = st
-                        self.logprint(f"Sub {'on' if st else 'off'} (SubRX{self._rx_number()})")
-                        self._sub_refresh_ui()
+                try:
+                    rx_i = int(p[0]); chan_i = int(p[1])
+                except (ValueError, IndexError):
+                    continue
+                if rx_i != self._rx_index() or chan_i != 1:
+                    continue
+                st = p[2].strip().lower() == "true"
+                if st != self.sub_enabled:
+                    self.sub_enabled = st
+                    self.logprint(f"Sub {'on' if st else 'off'} (SubRX{self._rx_number()})")
+                    self._sub_refresh_ui()
                 continue
             if k == "amp_state" and v:
                 # amp_state:<link>,<known>,<operate>,<pa>,<autotune>,<heating>,<cooling>,<ptt>,<fault>;
@@ -4454,9 +4486,18 @@ class MiniTCI(tk.Tk):
                 self._sub_refresh_ui()
                 continue
             if k == "split_enable":
-                st = str(v).split(",")[-1].strip().lower() == "true"
+                # split_enable:<rx>,<bool>; the banner carries both RX1 and RX2
+                # (RX2 false while RX2 is off). Ignore the other receiver's frame.
+                p = str(v).split(",")
+                try:
+                    rx_i = int(p[0])
+                    st = p[-1].strip().lower() == "true"
+                except (ValueError, IndexError):
+                    continue
+                if rx_i != self._rx_index():
+                    continue
                 self._split_set(st)
-                self.logprint(f"SPLIT {'on - TX on VFO B' if st else 'off'}")
+                self.logprint(f"SPLIT {'on' if st else 'off'}")
                 continue
             if k == "vfo" and v:
                             p = v.split(",")
