@@ -343,7 +343,7 @@ C = {"bg": "#e8eaf0", "panel": "#f5f6f9", "fg": "#1a1f29", "dim": "#5a6474",
      "pan_filt_lo": "#ff3030", "pan_filt_hi": "#ffd050"}
 
 CANVAS_W = 1400
-PAN_H = 184
+PAN_H = 168
 WF_H = 84
 
 
