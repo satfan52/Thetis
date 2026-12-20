@@ -12487,6 +12487,12 @@ for (int r = 0; r < 8; r++)
             }
         }
 
+        // P1: headless TCI band command entry (H1CellApplyBand is private).
+        public void H1TciApplyBand(int row, Band band)
+        {
+            H1CellApplyBand(row, band);
+        }
+
         // H1 (M2): a mode change loads a mode-appropriate passband (the console's own
         // filter tables do the same; through the slice the TCI side sees it too).
         private void H1CellSetDefaultFilter(int row, DSPMode mode)

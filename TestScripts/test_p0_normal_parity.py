@@ -93,27 +93,26 @@ def main():
         app._is_full_tci = False
         app._apply_capabilities()
         for name in ("sql_chk", "rit_chk", "preamp_box", "step_att_chk", "apf_btn",
-                     "vfo_lock_btn", "tx_filter_lo_entry", "tx_profile_box",
-                     "mon_chk", "sub_agc_box", "sub_agc_gain_scale", "dexp_btn",
-                     "amp_mode_btn", "mfj_relay_btn"):
+                     "vfo_lock_btn", "tx_profile_box", "mon_chk"):
             w = getattr(app, name)
             check(f"headless: {name} disabled", is_disabled(w), True)
-        for name in ("rx_af_scale", "mute_btn", "filt_preset_box", "tune_step_box"):
+        for name in ("rx_af_scale", "mute_btn", "filt_preset_box", "tune_step_box",
+                     "sub_agc_box", "sub_agc_gain_scale", "dexp_btn", "amp_mode_btn",
+                     "mfj_relay_btn", "tx_filter_lo_entry"):
             w = getattr(app, name)
             check(f"headless: {name} stays enabled", is_disabled(w), False)
-        check("headless: TX DSP disabled",
-              is_disabled(app.txdsp["mic"]["scale"]), True)
+        check("headless: TX DSP enabled after P1",
+              is_disabled(app.txdsp["mic"]["scale"]), False)
 
-        # headless guard: these calls must send nothing
+        # headless guard: these calls must send nothing (still 50001-only features)
         sent.clear()
         app.sql_var.set(True); app._sql_toggled()
-        app._txdsp_send("mic")
-        app._station_send("amp_mode")
-        app._sub_send_agc()
+        app._apf_toggle()
         app._vfo_swap()
         check("headless guards send nothing", sent, [])
         check("headless: SQL local state still toggles", app.sql_on, True)
         app.sql_var.set(False); app.sql_on = False
+        app._apf_toggle()
         app._is_full_tci = True
         app._apply_capabilities()
 
@@ -266,17 +265,21 @@ def main():
         app._is_full_tci = True
         app._apply_capabilities()
 
-        # ---------- headless NR: NR1 on/off only ----------
+        # ---------- headless and full NR both cycle NR1..NR4 via _ex (P1) ----------
         app._is_full_tci = False
         app.connected = True
         app.rx_noise["nr"] = False; app.rx_nr_mode = 0
         sent.clear()
         app._noise_toggle("rx", "nr")
-        check("headless NR uses rx_nr_enable", sent, ["rx_nr_enable:0,true;"])
+        check("headless NR uses rx_nr_enable_ex", sent, ["rx_nr_enable_ex:0,true,1;"])
         check("headless NR mode = 1", app.rx_nr_mode, 1)
         sent.clear()
         app._noise_toggle("rx", "nr")
-        check("headless NR off", sent, ["rx_nr_enable:0,false;"])
+        check("headless NR next mode = 2", sent, ["rx_nr_enable_ex:0,true,2;"])
+        app.rx_nr_mode = 4; app.rx_noise["nr"] = True
+        sent.clear()
+        app._noise_toggle("rx", "nr")
+        check("headless NR off after NR4", sent, ["rx_nr_enable:0,false;"])
         app._is_full_tci = True
         app.rx_noise["nr"] = False; app.rx_nr_mode = 0
         sent.clear()
@@ -303,6 +306,18 @@ def main():
         app._trx_idx = 0
         app._rx_index = orig_rx_index
         app._vfo_addr = orig_vfo_addr
+
+        # ---------- headless band change uses the new headless band command ----------
+        app._is_full_tci = False
+        app.connected = True
+        app._trx_idx = 0
+        app.band_var.set("40m")
+        sent.clear()
+        app.band_var.set("20m")
+        check("headless band set uses band:0", sent, ["band:0,20m;"])
+        app._handle({"band": "0,10M"})
+        check("headless band echo adopts selector", app.band_var.get(), "10m")
+        app._is_full_tci = True
 
         # ---------- display: band edges + optional horizontal click-tune ----------
         app.pan.center_hz = 14_100_000.0
@@ -341,11 +356,13 @@ def main():
         app._set_state("connected")
         bad = [s for s in sent if s.startswith(("band:", "sql_", "rit_", "xit_",
                                                "rx_preamp_att_ex", "rx_step_att",
-                                               "vfo_lock:", "vfo_sync", "tx_filter_band_ex",
+                                               "vfo_lock:", "vfo_sync",
                                                "tx_profiles_ex", "tx_profile_ex",
                                                "mon_enable", "mon_volume"))]
         check("headless connect sends no 50001-only queries", bad, [])
         check("headless connect still queries rx filter", any(s.startswith("rx_filter_band:0;") for s in sent), True)
+        for want in ("tx_filter_band_ex;", "sub_agc_mode:0;", "sub_agc_gain:0;", "mic_gain:0;", "tx_comp:0;", "vox:0;", "tx_dexp:0;"):
+            check(f"headless connect queries {want}", want in sent, True)
         check("headless connect does not query rx_volume (GET is a 0.00 stub)",
               "rx_volume:0,0;" in sent, False)
     finally:

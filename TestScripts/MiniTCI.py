@@ -2203,8 +2203,7 @@ class MiniTCI(tk.Tk):
     # names from this tuple; until then the controls are disabled on those ports.
     FULL_ONLY_FEATURES = (
         "sql", "rit", "xit", "preamp", "step_att", "apf_nf", "vfo_ops",
-        "tx_filter", "tx_profile", "monitor", "tx_sensors",
-        "txdsp", "dexp", "station", "sub_agc", "nr_cycle")
+        "tx_profile", "monitor", "tx_sensors")
 
     def _feature_ok(self, name):
         """True when the connected server implements the feature.
@@ -2220,10 +2219,9 @@ class MiniTCI(tk.Tk):
         return name not in self.FULL_ONLY_FEATURES
 
     def _apply_capabilities(self):
-        """P0 capability gating: grey controls the connected server cannot honour."""
-        active = bool(getattr(self, "connected", False))
-        full = (not active) or bool(getattr(self, "_is_full_tci", False))
-
+        """P0/P1 capability gating: grey controls the connected server cannot honour.
+        Driven by FULL_ONLY_FEATURES so removing a name when its headless handler
+        lands automatically enables the control on 50002-50008."""
         def st(w, ok):
             if w is None:
                 return
@@ -2232,23 +2230,37 @@ class MiniTCI(tk.Tk):
             except tk.TclError:
                 pass
 
+        ok_txdsp = self._feature_ok("txdsp")
         for _key, d in getattr(self, "txdsp", {}).items():
-            st(d.get("scale"), full)
-        for _name in ("dexp_btn", "amp_mode_btn", "amp_pa_btn", "amp_tune_btn",
-                      "mfj_relay_btn", "sub_agc_box", "sub_agc_gain_scale",
-                      "sql_chk", "sql_scale", "rit_chk", "rit_entry", "xit_chk",
-                      "xit_entry", "preamp_box", "step_att_chk", "step_att_entry",
-                      "apf_btn", "nf_btn", "vfo_lock_btn", "vfo_sync_btn",
-                      "vfo_swap_btn", "tx_filter_lo_entry", "tx_filter_hi_entry",
-                      "tx_filter_apply_btn", "tx_profile_box", "mon_chk",
-                      "mon_scale"):
-            st(getattr(self, _name, None), full)
-        iqok = (not active) or (not bool(getattr(self, "_is_full_tci", False)))
-        st(getattr(self, "iq_rate_box", None), iqok)
+            st(d.get("scale"), ok_txdsp)
+        st(getattr(self, "dexp_btn", None), self._feature_ok("dexp"))
+        for _name in ("amp_mode_btn", "amp_pa_btn", "amp_tune_btn", "mfj_relay_btn"):
+            st(getattr(self, _name, None), self._feature_ok("station"))
+        for _name in ("sub_agc_box", "sub_agc_gain_scale"):
+            st(getattr(self, _name, None), self._feature_ok("sub_agc"))
+        for _name in ("sql_chk", "sql_scale"):
+            st(getattr(self, _name, None), self._feature_ok("sql"))
+        for _name in ("rit_chk", "rit_entry"):
+            st(getattr(self, _name, None), self._feature_ok("rit"))
+        for _name in ("xit_chk", "xit_entry"):
+            st(getattr(self, _name, None), self._feature_ok("xit"))
+        st(getattr(self, "preamp_box", None), self._feature_ok("preamp"))
+        for _name in ("step_att_chk", "step_att_entry"):
+            st(getattr(self, _name, None), self._feature_ok("step_att"))
+        for _name in ("apf_btn", "nf_btn"):
+            st(getattr(self, _name, None), self._feature_ok("apf_nf"))
+        for _name in ("vfo_lock_btn", "vfo_sync_btn", "vfo_swap_btn"):
+            st(getattr(self, _name, None), self._feature_ok("vfo_ops"))
+        for _name in ("tx_filter_lo_entry", "tx_filter_hi_entry", "tx_filter_apply_btn"):
+            st(getattr(self, _name, None), self._feature_ok("tx_filter"))
+        st(getattr(self, "tx_profile_box", None), self._feature_ok("tx_profile"))
+        for _name in ("mon_chk", "mon_scale"):
+            st(getattr(self, _name, None), self._feature_ok("monitor"))
+        st(getattr(self, "iq_rate_box", None), self._feature_ok("iq_rate"))
         lbl = getattr(self, "tx_meter_lbl", None)
         if lbl is not None:
             try:
-                if not full:
+                if not self._feature_ok("tx_sensors"):
                     lbl.config(text="TX power: n/a on headless port", fg=C["dim"])
                 elif "n/a" in str(lbl.cget("text")):
                     lbl.config(text="TX power: -   SWR: -", fg=C["dim"])
@@ -3881,6 +3893,10 @@ class MiniTCI(tk.Tk):
                 # subrx_state handler. Never push stored state at connect.
                 self.send("subrx_state:0;")
                 self.send("sub_follow:0;")
+                if self._feature_ok("sub_agc"):
+                    self.send("sub_agc_mode:0;")
+                    self.send("sub_agc_gain:0;")
+                self._txdsp_query()
                 self._sub_poll_start()
             if self.split:
                 self.send("split_enable:0,true;")
@@ -3911,6 +3927,7 @@ class MiniTCI(tk.Tk):
                 self.send("vfo_sync_ex;")
             if self._feature_ok("tx_filter"):
                 self.send("tx_filter_band_ex;")
+            if self._feature_ok("tx_profile"):
                 self.send("tx_profiles_ex;")
                 self.send("tx_profile_ex;")
             if self._feature_ok("monitor"):
@@ -3991,6 +4008,17 @@ class MiniTCI(tk.Tk):
             self._server_ui_last = time.time()
             try:
                 self._update_server_buttons()
+            except Exception:
+                pass
+
+        # P1: the station blocks are polled so the AMP/MFJ pills follow asynchronous
+        # state changes (both 50001 and the headless ports answer amp_state/mfj_state).
+        if (self.connected and self._feature_ok("station")
+                and time.time() - getattr(self, "_station_poll_last", 0.0) > 1.0):
+            self._station_poll_last = time.time()
+            try:
+                self.send("amp_state;")
+                self.send("mfj_state;")
             except Exception:
                 pass
 
@@ -5474,6 +5502,13 @@ class MiniTCI(tk.Tk):
             self._band_stack_current = name
             self.send(f"band:1,{name};")
             self.logprint(f"band -> {name} (server RX2 band stack)")
+            return
+        if self.connected and not getattr(self, "_is_full_tci", False):
+            # P1: the headless server now has a band command that loads the band
+            # stack into the slice (the echo comes back as band:0,<UPPER>).
+            self._band_stack_current = name
+            self.send(f"band:0,{name};")
+            self.logprint(f"band -> {name} (headless slice band stack)")
             return
         prev = getattr(self, "_band_stack_current", None)
         if prev and prev != name:

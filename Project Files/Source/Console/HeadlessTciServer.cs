@@ -393,7 +393,10 @@ namespace Thetis
                 case DSPMode.CWL: return "CWL";
                 case DSPMode.AM: return "AM";
                 case DSPMode.SAM: return "SAM";
-                case DSPMode.FM: return "NFM";
+                case DSPMode.DSB: return "DSB";
+                case DSPMode.DRM: return "DRM";
+                case DSPMode.SPEC: return "SPEC";
+                case DSPMode.FM: return "FM";
                 default: return "USB";
             }
         }
@@ -411,6 +414,9 @@ namespace Thetis
                 case "CWL": return DSPMode.CWL;
                 case "AM": return DSPMode.AM;
                 case "SAM": return DSPMode.SAM;
+                case "DSB": return DSPMode.DSB;
+                case "DRM": return DSPMode.DRM;
+                case "SPEC": return DSPMode.SPEC;
                 case "NFM":
                 case "FM": return DSPMode.FM;
                 default: return DSPMode.DIGU;
@@ -434,6 +440,20 @@ namespace Thetis
                 case "med":
                 case "medium":
                 default: return AGCMode.MED;
+            }
+        }
+
+        public static string AGCModeToTciString(AGCMode mode)
+        {
+            switch (mode)
+            {
+                case AGCMode.FIXD: return "off";
+                case AGCMode.LONG: return "long";
+                case AGCMode.SLOW: return "slow";
+                case AGCMode.FAST: return "fast";
+                case AGCMode.CUSTOM: return "custom";
+                case AGCMode.MED:
+                default: return "normal";
             }
         }
     }
@@ -1046,6 +1066,76 @@ namespace Thetis
             _client = client;
         }
 
+        // P1: the headless TX/filter/station/band commands drive the same console
+        // state as the 50001 server. Marshal to the console thread when needed.
+        private T HOnUi<T>(Func<Console, T> fn, T fallback = default(T))
+        {
+            try
+            {
+                Console c = HeadlessTciManager.Instance.Console;
+                if (c == null) return fallback;
+                if (c.InvokeRequired) return (T)c.Invoke(fn, c);
+                return fn(c);
+            }
+            catch { return fallback; }
+        }
+
+        private void HOnUi(Action<Console> fn)
+        {
+            try
+            {
+                Console c = HeadlessTciManager.Instance.Console;
+                if (c == null) return;
+                if (c.InvokeRequired) c.Invoke(fn, c); else fn(c);
+            }
+            catch { }
+        }
+
+        private static bool HParseOnOff(string[] args, out bool want)
+        {
+            want = false;
+            if (args == null || args.Length < 1) return false;
+            string v = args[0].Trim().ToLowerInvariant();
+            if (v == "on" || v == "true" || v == "1") { want = true; return true; }
+            if (v == "off" || v == "false" || v == "0") { want = false; return true; }
+            return false;
+        }
+
+        private void HSendStationState()
+        {
+            int open = 0, known = 0, operate = 0, pa = 0, autotune = 0, heating = 0, cooling = 0, ptt = 0, fault = 0;
+            HOnUi(c =>
+            {
+                AmpLanController a = c.AmpLanControllerInstance;
+                if (a != null)
+                {
+                    open = a.IsOpen ? 1 : 0; known = a.StateKnown ? 1 : 0;
+                    operate = a.IsOperate ? 1 : 0; pa = a.PaOn ? 1 : 0;
+                    autotune = a.IsAutoTune ? 1 : 0; heating = a.IsHeating ? 1 : 0;
+                    cooling = a.IsCooling ? 1 : 0; ptt = a.IsPtt ? 1 : 0;
+                    fault = a.FaultFresh ? 1 : 0;
+                }
+            });
+            _server.BroadcastText($"amp_state:{open},{known},{operate},{pa},{autotune},{heating},{cooling},{ptt},{fault};");
+            int link = 0, relay = 0, relayActual = 0, pwrcycle = 0, pttin = 0, debounce = 0;
+            HOnUi(c =>
+            {
+                MfjRelayController m = c.MfjRelayInstance;
+                link = (m != null && m.LinkOpen) ? 1 : 0;
+                relay = c.H1MfjRelayEnabled ? 1 : 0;
+                relayActual = (m != null && m.RelayOn) ? 1 : 0;
+                pwrcycle = c.H1MfjPwrCycleEnabled ? 1 : 0;
+                pttin = c.H1MfjPttInEnabled ? 1 : 0;
+                debounce = c.H1MfjPttInDebounceMs;
+            });
+            _server.BroadcastText($"mfj_state:{link},{relay},{relayActual},{pwrcycle},{pttin},{debounce};");
+        }
+
+        private void HSendBand(int rx, string name)
+        {
+            _server.BroadcastText($"band:{rx},{name};");
+        }
+
         public bool WantsAudio(int trx)
         {
             if (trx < 0 || trx > 1) return false;
@@ -1464,7 +1554,7 @@ namespace Thetis
             SendTextFrame("channels_count:1;");
             SendTextFrame("vfo_limits:0,61440000;");
             SendTextFrame("if_limits:-24000,24000;");
-            SendTextFrame("modulations_list:AM,SAM,DSB,LSB,USB,CWL,CWU,NFM,DIGL,DIGU;");
+            SendTextFrame("modulations_list:AM,SAM,DSB,LSB,USB,CWL,CWU,FM,DIGL,DIGU,DRM,SPEC;");
             SendTextFrame($"iq_samplerate:{IQSampleRate};");
             SendTextFrame("audio_samplerate:48000;");
             SendTextFrame("audio_stream_sample_type:float32;");
@@ -1779,9 +1869,23 @@ namespace Thetis
                             int rx = _server.BaseRxIndex;
                             DSPMode mode = HeadlessTciManager.ParseDSPMode(args[1]);
                             HeadlessSliceManager.Instance.SetMode(rx, mode);
+                            // P1: DSB/DRM/SPEC now reach the headless slice. DRM's
+                            // Thetis filter is the DDS-shifted 7000..17000 window; SPEC
+                            // disables the filter (full span). Other modes use the
+                            // rx_filter_band the client sends.
+                            if (mode == DSPMode.DRM)
+                            {
+                                HeadlessSliceManager.Instance.SetFilter(rx, 7000, 17000);
+                            }
+                            else if (mode == DSPMode.SPEC)
+                            {
+                                var slSpec = HeadlessSliceManager.Instance.GetSlice(rx);
+                                int specRate = slSpec != null && slSpec.SampleRateHz > 0 ? slSpec.SampleRateHz : 48000;
+                                HeadlessSliceManager.Instance.SetFilter(rx, -specRate / 2, specRate / 2);
+                            }
                             HeadlessSubRX.MirrorFromMain(rx);           // H1: a following sub takes the mode
                             if (HeadlessSubRX.GetFollow(rx)) BroadcastSubState(rx);   // H1: a client has to see the follower move
-                            _server.BroadcastText($"modulation:0,{args[1].ToUpperInvariant()};");
+                            _server.BroadcastText($"modulation:0,{HeadlessTciManager.ModeToString(mode)};");
                         }
                         else if (args.Length == 1)
                         {
@@ -1853,11 +1957,11 @@ namespace Thetis
                                 if (st.Mode != subMode)
                                 {
                                     HeadlessSubRX.ApplyMode(_server.BaseRxIndex, subMode);
-                                    _server.BroadcastText($"sub_mode:0,{args[1].ToUpperInvariant()};");
+                                    _server.BroadcastText($"sub_mode:0,{HeadlessTciManager.ModeToString(subMode)};");
                                 }
                                 else
                                 {
-                                    SendTextFrame($"sub_mode:0,{args[1].ToUpperInvariant()};");
+                                    SendTextFrame($"sub_mode:0,{HeadlessTciManager.ModeToString(subMode)};");
                                 }
                             }
                         }
@@ -1884,6 +1988,56 @@ case "sub_follow":
                         break;
 
                     
+                    case "sub_agc_mode":
+                        {
+                            int rxS = _server.BaseRxIndex;
+                            var agcSt = HeadlessSubRX.Get(rxS);
+                            if (args.Length >= 2)
+                            {
+                                AGCMode want = HeadlessTciManager.AGCModeFromTciString(args[1]);
+                                string tok = HeadlessTciManager.AGCModeToTciString(want);
+                                if (agcSt.AgcMode != want)
+                                {
+                                    agcSt.AgcMode = want;
+                                    try { HeadlessSubRX.ApplyAgc(rxS, want, agcSt.AgcGainDb); } catch { }
+                                    _server.BroadcastText($"sub_agc_mode:0,{tok};");
+                                }
+                                else
+                                {
+                                    SendTextFrame($"sub_agc_mode:0,{tok};");
+                                }
+                            }
+                            else if (args.Length == 1)
+                            {
+                                SendTextFrame($"sub_agc_mode:0,{HeadlessTciManager.AGCModeToTciString(agcSt.AgcMode)};");
+                            }
+                        }
+                        break;
+                    case "sub_agc_gain":
+                        {
+                            int rxS = _server.BaseRxIndex;
+                            var agcSt = HeadlessSubRX.Get(rxS);
+                            if (args.Length >= 2 && int.TryParse(args[1], out int hSubAgcGain))
+                            {
+                                hSubAgcGain = Math.Max(-20, Math.Min(120, hSubAgcGain));
+                                agcSt.AgcGainDb = hSubAgcGain;
+                                try
+                                {
+                                    // same rule as 50001: fixed gain in FIXD, AGC top otherwise
+                                    if (agcSt.AgcMode == AGCMode.FIXD)
+                                        HeadlessSubRX.ApplyAgc(rxS, agcSt.AgcMode, hSubAgcGain);
+                                    else
+                                        HeadlessSubRX.SetAgcTop(rxS, hSubAgcGain);
+                                }
+                                catch { }
+                                _server.BroadcastText($"sub_agc_gain:0,{hSubAgcGain};");
+                            }
+                            else if (args.Length == 1)
+                            {
+                                SendTextFrame($"sub_agc_gain:0,{(int)Math.Round(agcSt.AgcGainDb)};");
+                            }
+                        }
+                        break;
                     case "sub_filter":
                         {
                             if (args.Length >= 3 && int.TryParse(args[1], out int sLow) && int.TryParse(args[2], out int sHigh))
@@ -1966,6 +2120,21 @@ case "sub_follow":
                             {
                                 HeadlessSliceManager.Instance.SetSliceNr(_server.BaseRxIndex, nzOn ? 1 : 0);
                                 _server.BroadcastText($"rx_nr_enable:{args[0]},{nzOn.ToString().ToLowerInvariant()};");
+                            }
+                        }
+                        break;
+                    case "rx_nr_enable_ex":
+                        {
+                            // P1: NR1..NR4 on the main slice channel (the same
+                            // mode numbers the sub channel already supports).
+                            if (args.Length >= 3 && bool.TryParse(args[1], out bool nzExOn)
+                                && int.TryParse(args[2], out int nzExMode))
+                            {
+                                int target = nzExOn ? Math.Max(1, Math.Min(4, nzExMode)) : 0;
+                                HeadlessSliceManager.Instance.SetSliceNr(_server.BaseRxIndex, target);
+                                string on = (target > 0).ToString().ToLowerInvariant();
+                                _server.BroadcastText($"rx_nr_enable:0,{on};");
+                                _server.BroadcastText($"rx_nr_enable_ex:0,{on},{target};");
                             }
                         }
                         break;
@@ -2448,6 +2617,252 @@ case "sub_follow":
                                 _sMeterSampleCount = 0;
                             }
                             SendTextFrame($"rx_sensors_enable:{_rxSensorsEnabled.ToString().ToLowerInvariant()},{_rxSensorsIntervalMs};");
+                        }
+                        break;
+
+                    // ---- P1: normal-window parity handlers for the headless ports ----
+                    case "mic_gain":
+                        {
+                            int rxMic = _server.BaseRxIndex;
+                            int minDb = HOnUi(c => c.MicGainMin, -40);
+                            if (args.Length >= 2 && int.TryParse(args[1], out int micDb))
+                            {
+                                bool wantMic = micDb > minDb;
+                                if (!wantMic) micDb = minDb;
+                                HOnUi(c =>
+                                {
+                                    c.CATMIC = micDb;
+                                    if (c.MicMute != wantMic) c.MicMute = wantMic;
+                                });
+                                int outDb = HOnUi(c => c.CATMIC, micDb);
+                                bool outOn = HOnUi(c => c.MicMute, wantMic);
+                                _server.BroadcastText($"mic_gain:0,{outDb},{(outOn ? "true" : "false")};");
+                            }
+                            else if (args.Length == 1)
+                            {
+                                int outDb = HOnUi(c => c.CATMIC, 0);
+                                bool outOn = HOnUi(c => c.MicMute, false);
+                                SendTextFrame($"mic_gain:0,{outDb},{(outOn ? "true" : "false")};");
+                            }
+                        }
+                        break;
+
+                    case "tx_comp":
+                        {
+                            int minC = HOnUi(c => c.CPDRMin, 0);
+                            int maxC = HOnUi(c => c.CPDRMax, 20);
+                            if (args.Length >= 2 && int.TryParse(args[1], out int compLevel))
+                            {
+                                compLevel = Math.Max(minC, Math.Min(maxC, compLevel));
+                                HOnUi(c =>
+                                {
+                                    c.CPDR = compLevel > 0;
+                                    if (compLevel > 0) c.CPDRLevel = compLevel;
+                                });
+                                int outLvl = HOnUi(c => c.CPDRLevel, compLevel);
+                                bool outOn = HOnUi(c => c.CPDR, compLevel > 0);
+                                _server.BroadcastText($"tx_comp:0,{outLvl},{(outOn ? "true" : "false")};");
+                            }
+                            else if (args.Length == 1)
+                            {
+                                int outLvl = HOnUi(c => c.CPDRLevel, 0);
+                                bool outOn = HOnUi(c => c.CPDR, false);
+                                SendTextFrame($"tx_comp:0,{outLvl},{(outOn ? "true" : "false")};");
+                            }
+                        }
+                        break;
+
+                    case "tx_dexp":
+                        {
+                            if (args.Length >= 2 && int.TryParse(args[1], out int dThresh))
+                            {
+                                dThresh = Math.Max(-160, Math.Min(0, dThresh));
+                                bool on = dThresh > -160;
+                                if (args.Length > 2 && bool.TryParse(args[2], out bool onGiven)) on = onGiven;
+                                HOnUi(c =>
+                                {
+                                    c.ApplyVoxGateThreshold(dThresh);
+                                    c.NoiseGateEnabled = on;
+                                });
+                                try { cmaster.SetDEXPRun(0, on); } catch { }
+                                int outT = HOnUi(c => c.VoxGateThresholdDb, dThresh);
+                                bool outOn = HOnUi(c => c.NoiseGateEnabled, on);
+                                _server.BroadcastText($"tx_dexp:0,{outT},{(outOn ? "true" : "false")};");
+                            }
+                            else if (args.Length == 1)
+                            {
+                                int outT = HOnUi(c => c.VoxGateThresholdDb, -40);
+                                bool outOn = HOnUi(c => c.NoiseGateEnabled, false);
+                                SendTextFrame($"tx_dexp:0,{outT},{(outOn ? "true" : "false")};");
+                            }
+                        }
+                        break;
+
+                    case "vox":
+                        {
+                            if (args.Length >= 2 && int.TryParse(args[1], out int voxSens))
+                            {
+                                voxSens = Math.Max(-160, Math.Min(0, voxSens));
+                                bool voxOn = voxSens > -80;
+                                HOnUi(c =>
+                                {
+                                    c.ApplyVoxGateThreshold(voxSens);
+                                    c.VOXEnable = voxOn;
+                                });
+                                try { Audio.VOXEnabled = voxOn; } catch { }
+                                int outT = HOnUi(c => c.VoxGateThresholdDb, voxSens);
+                                bool outOn = HOnUi(c => c.VOXEnable, voxOn);
+                                _server.BroadcastText($"vox:0,{outT},{(outOn ? "true" : "false")};");
+                            }
+                            else if (args.Length == 1)
+                            {
+                                int outT = HOnUi(c => c.VoxGateThresholdDb, -40);
+                                bool outOn = HOnUi(c => c.VOXEnable, false);
+                                SendTextFrame($"vox:0,{outT},{(outOn ? "true" : "false")};");
+                            }
+                        }
+                        break;
+
+                    case "tx_filter_band_ex":
+                        {
+                            if (args.Length == 2 && int.TryParse(args[0], out int tfLo) && int.TryParse(args[1], out int tfHi))
+                            {
+                                tfLo = Math.Max(0, tfLo);
+                                tfHi = Math.Max(0, tfHi);
+                                if (tfLo > tfHi) { int tmp = tfLo; tfLo = tfHi; tfHi = tmp; }
+                                tfHi = Math.Max(tfHi, tfLo + 100);
+                                HOnUi(c => { c.TXFilterLow = tfLo; c.TXFilterHigh = tfHi; });
+                                int outLo = Math.Abs(HOnUi(c => c.TXFilterLow, tfLo));
+                                int outHi = Math.Abs(HOnUi(c => c.TXFilterHigh, tfHi));
+                                if (outLo > outHi) { int tmp = outLo; outLo = outHi; outHi = tmp; }
+                                outHi = Math.Max(outHi, outLo + 100);
+                                _server.BroadcastText($"tx_filter_band_ex:{outLo},{outHi};");
+                            }
+                            else if (args.Length == 0)
+                            {
+                                int outLo = Math.Abs(HOnUi(c => c.TXFilterLow, 100));
+                                int outHi = Math.Abs(HOnUi(c => c.TXFilterHigh, 3000));
+                                if (outLo > outHi) { int tmp = outLo; outLo = outHi; outHi = tmp; }
+                                outHi = Math.Max(outHi, outLo + 100);
+                                SendTextFrame($"tx_filter_band_ex:{outLo},{outHi};");
+                            }
+                        }
+                        break;
+
+                    case "amp_state":
+                    case "mfj_state":
+                        HSendStationState();
+                        break;
+
+                    case "amp_mode":
+                        {
+                            bool want;
+                            if (HParseOnOff(args, out want) == false)
+                            {
+                                string v = args.Length >= 1 ? args[0].Trim().ToLowerInvariant() : "";
+                                want = v == "operate";
+                            }
+                            HOnUi(c =>
+                            {
+                                AmpLanController a = c.AmpLanControllerInstance;
+                                if (a != null && a.IsOpen)
+                                {
+                                    if (want && !a.IsOperate) a.RequestOperate();
+                                    else if (!want && a.IsOperate) a.RequestStandby();
+                                }
+                            });
+                            HSendStationState();
+                        }
+                        break;
+
+                    case "amp_pa":
+                        {
+                            bool want;
+                            if (HParseOnOff(args, out want))
+                            {
+                                HOnUi(c =>
+                                {
+                                    AmpLanController a = c.AmpLanControllerInstance;
+                                    if (a != null && a.IsOpen)
+                                    {
+                                        if (want && !a.PaOn) a.RequestPaOn();
+                                        else if (!want && a.PaOn) a.RequestPaOff();
+                                    }
+                                });
+                            }
+                            HSendStationState();
+                        }
+                        break;
+
+                    case "amp_autotune":
+                        {
+                            bool want;
+                            if (HParseOnOff(args, out want))
+                            {
+                                HOnUi(c =>
+                                {
+                                    AmpLanController a = c.AmpLanControllerInstance;
+                                    if (a != null && a.IsOpen)
+                                    {
+                                        if (want && !a.IsAutoTune) a.RequestAutoTune();
+                                        else if (!want && a.IsAutoTune) a.RequestAutoTuneStop();
+                                    }
+                                });
+                            }
+                            HSendStationState();
+                        }
+                        break;
+
+                    case "mfj_relay":
+                        {
+                            bool want;
+                            if (HParseOnOff(args, out want))
+                            {
+                                HOnUi(c => { if (c.H1MfjRelayEnabled != want) c.H1MfjRelayEnabled = want; });
+                            }
+                            HSendStationState();
+                        }
+                        break;
+
+                    case "band":
+                        {
+                            int rxBand = _server.BaseRxIndex;
+                            if (args.Length >= 2)
+                            {
+                                Band found = Band.LAST;
+                                foreach (Band b in Enum.GetValues(typeof(Band)))
+                                {
+                                    try
+                                    {
+                                        if (string.Equals(BandStackManager.BandToString(b), args[1].Trim(), StringComparison.OrdinalIgnoreCase))
+                                        { found = b; break; }
+                                    }
+                                    catch { }
+                                }
+                                if (found != Band.LAST)
+                                {
+                                    HOnUi(c => c.H1TciApplyBand(rxBand, found));
+                                    var slB = HeadlessSliceManager.Instance.GetSlice(rxBand);
+                                    if (slB != null)
+                                    {
+                                        Band curB = Band.LAST;
+                                        try { curB = BandStackManager.GetNearestBandForFrequency(slB.FrequencyMHz, false, false); } catch { }
+                                        if (curB != Band.LAST)
+                                            _server.BroadcastText($"band:0,{BandStackManager.BandToString(curB)};");
+                                    }
+                                }
+                            }
+                            else if (args.Length == 1 || args.Length == 0)
+                            {
+                                var slB = HeadlessSliceManager.Instance.GetSlice(rxBand);
+                                if (slB != null)
+                                {
+                                    Band curB = Band.LAST;
+                                    try { curB = BandStackManager.GetNearestBandForFrequency(slB.FrequencyMHz, false, false); } catch { }
+                                    if (curB != Band.LAST)
+                                        SendTextFrame($"band:0,{BandStackManager.BandToString(curB)};");
+                                }
+                            }
                         }
                         break;
 
