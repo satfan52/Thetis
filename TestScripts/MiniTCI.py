@@ -343,8 +343,8 @@ C = {"bg": "#e8eaf0", "panel": "#f5f6f9", "fg": "#1a1f29", "dim": "#5a6474",
      "pan_filt_lo": "#ff3030", "pan_filt_hi": "#ffd050"}
 
 CANVAS_W = 1400
-PAN_H = 240
-WF_H = 140
+PAN_H = 184
+WF_H = 84
 
 
 def clamp(v, lo, hi):
@@ -547,6 +547,7 @@ class PanFall(tk.Canvas):
         self.ct_x = -1             # mouse X of the long click-tune cursor, -1 hidden
         self.hover_edge = None     # (group, which) filter edge under the mouse
         self.filter_edges_enabled = False  # no filter handles without a session
+        self.ct_hline = False              # P0: horizontal click-tune line (Thetis ShowCTHLine)
         self.y_zero = 0.0        # user offset in dB (Quisk graph_y_zero analogue)
         self.y_scale = 42.0      # dB of graph headroom above the floor
         self.wf_gamma = 1.0      # waterfall intensity (lower = brighter)
@@ -558,13 +559,20 @@ class PanFall(tk.Canvas):
         self._col = None
         self._pil = PIL_OK
 
-    def set_ct_cursor(self, mode, x):
+    def set_ct_cursor(self, mode, x, y=None):
         """Thetis long cursor: yellow (ClickTuneMode.VFOA) or blue (VFOB)."""
         self.ct_mode = int(mode or 0)
         try:
             self.ct_x = int(x)
         except (TypeError, ValueError):
             self.ct_x = -1
+        if y is not None:
+            try:
+                self.ct_y = int(y)
+            except (TypeError, ValueError):
+                self.ct_y = -1
+        elif self.ct_mode == 0:
+            self.ct_y = -1
         self._draw_ct_crosshair()
 
     def _draw_filter_edges(self):
@@ -594,6 +602,10 @@ class PanFall(tk.Canvas):
             colour = "#ffff00" if self.ct_mode == 1 else "#0000ff"
             self.create_line(self.ct_x, 0, self.ct_x, PAN_H + WF_H,
                              fill=colour, width=1, tags=("ct_cross",))
+            cy = getattr(self, "ct_y", -1)
+            if getattr(self, "ct_hline", False) and 0 <= cy <= PAN_H:
+                self.create_line(0, cy, CANVAS_W, cy,
+                                 fill=colour, width=1, tags=("ct_cross",))
 
     def _background_rgb(self):
         """Thetis panadapter background: the skin's picDisplay.png, stretched to
@@ -837,6 +849,18 @@ class PanFall(tk.Canvas):
                   self.f2x(self.vfo_hz + self.filt[1]),
                   (255, 255, 255), 0.22)
 
+        # P0: TX passband tint (gold) on the panafall. The normal view fills its
+        # TX window; the two yellow edge lines remain in _draw_overlays.
+        if self.center_hz and self.tx_window_fn:
+            try:
+                _tw = self.tx_window_fn()
+            except Exception:
+                _tw = None
+            if _tw:
+                _thz, _tlo, _thi = _tw
+                _tint(self.f2x(_thz + _tlo), self.f2x(_thz + _thi),
+                      (255, 205, 40), 0.16)
+
         # Thetis data: translucent blue fill from the bottom up to the white
         # data line (data fill ARGB 128,0,0,255; data line white).
         fill_rgb = np.array((0, 0, 255), dtype=np.float32)
@@ -878,6 +902,24 @@ class PanFall(tk.Canvas):
                 self.create_text(3, gy - 7, anchor="nw", text=f"{f:.0f}",
                                  fill=label_colour, font=("Segoe UI", 7))
             f += step
+        # ---- P0: band edges from the client band table (normal-view parity) ----
+        if self.center_hz and self.span:
+            f_lo = self.center_hz - self.span / 2.0
+            f_hi = self.center_hz + self.span / 2.0
+            for bname, (mlo, mhi) in BAND_RANGES.items():
+                blo, bhi = mlo * 1e6, mhi * 1e6
+                if bhi < f_lo or blo > f_hi:
+                    continue
+                for edge in (blo, bhi):
+                    if f_lo <= edge <= f_hi:
+                        ex = self.f2x(edge)
+                        self.create_line(ex, 0, ex, PAN_H, fill="#c79a00",
+                                         dash=(2, 3), width=1, tags=("bandedge",))
+                if f_lo <= blo <= f_hi:
+                    bx = self.f2x(blo)
+                    self.create_text(min(max(bx + 3, 2), CANVAS_W - 44), 18,
+                                     text=bname, anchor="nw", fill="#d8b000",
+                                     font=("Segoe UI", 7, "bold"), tags=("bandedge",))
         # ---- X axis strip between graph and waterfall (dark, gold text) ----
         axis_y = PAN_H
         self.create_rectangle(0, axis_y, CANVAS_W, axis_y + 18,
@@ -1007,7 +1049,7 @@ class Smeter(tk.Canvas):
     S9_DBM = -93.0
     P20_DBM = -69.0          # Thetis S9+20
 
-    def __init__(self, master, width=330, height=64, label="S", readout_w=118):
+    def __init__(self, master, width=330, height=56, label="S", readout_w=118):
         super().__init__(master, width=width + readout_w, height=height, bg=C["panel"],
                          highlightthickness=0)
         self._x0, self._x1, self._y = 8, width - 8, 24
@@ -1178,6 +1220,42 @@ class MiniTCI(tk.Tk):
         self._tci_dds_raw_hz = 0.0      # last dds value as sent over TCI
         self._tci_dds_actual_hz = 0.0   # physical DDC centre after CW-pitch removal
         self.tx_filter_raw = (100.0, 2900.0)  # TCI sends abs(low), abs(high)
+        # P0: capability model. Default full TCI so pre-existing test harnesses
+        # and local editing behave as the 50001 server; toggle_conn sets the real
+        # port class (50001 vs headless) at connect time.
+        self._is_full_tci = True
+
+        # ---- P0: normal-window parity state ----
+        self.rx_af_db = 0.0                # rx_volume channel 0 (dB)
+        self.mute_on = False
+        self.sql_on = False
+        self.sql_level = -80
+        self.rit_on = False
+        self.rit_hz = 0
+        self.xit_on = False
+        self.xit_hz = 0
+        self.rx_preamp_att = 0             # 0 = preamp on, -10..-50 = attenuation
+        self.rx_step_att_on = False
+        self.rx_step_att = 0
+        self.rx_apf_on = False
+        self.rx_nf_on = False
+        self.vfo_lock_on = False
+        self.vfo_sync_on = False
+        self.server_band = ""
+        self._band_busy = False
+        self.tx_filter_entries = (100.0, 2900.0)
+        self.tx_profiles = []
+        self.tx_profile = ""
+        self.mon_on = False
+        self.mon_db = -20.0
+        self.tx_rms_w = 0.0
+        self.tx_peak_w = 0.0
+        self.tx_swr = 1.0
+        self.rx_meter_avg = {}
+        self.rx_meter_peak = {}
+        self.tune_step_hz = 50
+        self._preamp_busy = False
+        self._txf_updating = False
 
         self.audio_blocks = collections.deque()
         self.audio_pos = 0
@@ -1246,6 +1324,18 @@ class MiniTCI(tk.Tk):
             "host": getattr(self, "host_var", None).get() if hasattr(self, "host_var") else None,
             "band_stacks": getattr(self, "_band_stacks", {}),
             "scenes": getattr(self, "_scenes", {}),
+            "rx_af_db": float(getattr(self, "rx_af_db", 0.0)),
+            "mute": bool(getattr(self, "mute_on", False)),
+            "sql": [bool(getattr(self, "sql_on", False)), int(getattr(self, "sql_level", -80))],
+            "rit": [bool(getattr(self, "rit_on", False)), int(getattr(self, "rit_hz", 0))],
+            "xit": [bool(getattr(self, "xit_on", False)), int(getattr(self, "xit_hz", 0))],
+            "preamp_att": int(getattr(self, "rx_preamp_att", 0)),
+            "step_att": [bool(getattr(self, "rx_step_att_on", False)), int(getattr(self, "rx_step_att", 0))],
+            "apf_nf": [bool(getattr(self, "rx_apf_on", False)), bool(getattr(self, "rx_nf_on", False))],
+            "vfo_lock": bool(getattr(self, "vfo_lock_on", False)),
+            "vfo_sync": bool(getattr(self, "vfo_sync_on", False)),
+            "mon": [bool(getattr(self, "mon_on", False)), float(getattr(self, "mon_db", -20.0))],
+            "tune_step_hz": int(getattr(self, "tune_step_hz", 50)),
         }
 
     def _save_settings(self, *_):
@@ -1366,6 +1456,65 @@ class MiniTCI(tk.Tk):
             if s.get("sub_agc_gain") is not None:
                 self.sub_agc_gain_var.set(float(s["sub_agc_gain"]))
                 self._update_sub_agc_gain_label()
+            # ---- P0 extras restore (the server query on connect is authoritative) ----
+            try:
+                if s.get("rx_af_db") is not None:
+                    self.rx_af_db = max(-60.0, min(0.0, float(s["rx_af_db"])))
+                    self.rx_af_var.set(self.rx_af_db)
+                    self._update_rx_af_label()
+                if s.get("mute") is not None:
+                    self._set_mute(bool(s["mute"]))
+                if isinstance(s.get("sql"), (list, tuple)) and len(s["sql"]) >= 2:
+                    self.sql_on = bool(s["sql"][0])
+                    self.sql_var.set(self.sql_on)
+                    self.sql_level = max(-140, min(0, int(s["sql"][1])))
+                    self.sql_level_var.set(self.sql_level)
+                    self._update_sql_label()
+                if isinstance(s.get("rit"), (list, tuple)) and len(s["rit"]) >= 2:
+                    self.rit_on = bool(s["rit"][0])
+                    self.rit_var.set(self.rit_on)
+                    self.rit_hz = int(s["rit"][1])
+                    self._set_rit_entry()
+                if isinstance(s.get("xit"), (list, tuple)) and len(s["xit"]) >= 2:
+                    self.xit_on = bool(s["xit"][0])
+                    self.xit_var.set(self.xit_on)
+                    self.xit_hz = int(s["xit"][1])
+                    self._set_xit_entry()
+                if s.get("preamp_att") is not None:
+                    self.rx_preamp_att = min([0, -10, -20, -30, -40, -50],
+                                             key=lambda a: abs(a - int(s["preamp_att"])))
+                    self._preamp_busy = True
+                    try:
+                        self.preamp_var.set(str(self.rx_preamp_att))
+                    finally:
+                        self._preamp_busy = False
+                if isinstance(s.get("step_att"), (list, tuple)) and len(s["step_att"]) >= 2:
+                    self.rx_step_att_on = bool(s["step_att"][0])
+                    self.step_att_var.set(self.rx_step_att_on)
+                    self.rx_step_att = max(0, min(31, int(s["step_att"][1])))
+                    self._set_step_att_entry()
+                if isinstance(s.get("apf_nf"), (list, tuple)) and len(s["apf_nf"]) >= 2:
+                    self.rx_apf_on = bool(s["apf_nf"][0])
+                    self.rx_nf_on = bool(s["apf_nf"][1])
+                    self._paint_toggle_btn(self.apf_btn, self.rx_apf_on)
+                    self._paint_toggle_btn(self.nf_btn, self.rx_nf_on)
+                if s.get("vfo_lock") is not None:
+                    self.vfo_lock_on = bool(s["vfo_lock"])
+                    self._paint_toggle_btn(self.vfo_lock_btn, self.vfo_lock_on)
+                if s.get("vfo_sync") is not None:
+                    self.vfo_sync_on = bool(s["vfo_sync"])
+                    self._paint_toggle_btn(self.vfo_sync_btn, self.vfo_sync_on)
+                if isinstance(s.get("mon"), (list, tuple)) and len(s["mon"]) >= 2:
+                    self.mon_on = bool(s["mon"][0])
+                    self.mon_var.set(self.mon_on)
+                    self.mon_db = max(-60.0, min(0.0, float(s["mon"][1])))
+                    self.mon_vol_var.set(self.mon_db)
+                    self._update_mon_label()
+                if s.get("tune_step_hz") is not None:
+                    self.tune_step_hz = max(1, int(s["tune_step_hz"]))
+                    self.tune_step_var.set(str(self.tune_step_hz))
+            except (ValueError, TypeError, tk.TclError):
+                pass
             # the sub's passband: edges are the truth, the slider follows
             self._sub_filter_entries_set(self.sub_filt)
             self._sub_sync_filtw_slider(self.sub_filt)
@@ -1452,7 +1601,13 @@ class MiniTCI(tk.Tk):
                 (self.pan_scale if hasattr(self, "pan_scale") else None,
                  self.pan_view_var, 0, 100, None, None, None),
                 (self.wf_scale if hasattr(self, "wf_scale") else None,
-                 self.wf_gain_var, 0, 100, None, None, None)):
+                 self.wf_gain_var, 0, 100, None, None, None),
+                (getattr(self, "rx_af_scale", None), self.rx_af_var, -60, 0,
+                 self._rx_af_changed, 0.5, 0.1),
+                (getattr(self, "sql_scale", None), self.sql_level_var, -140, 0,
+                 self._sql_level_changed, 1.0, 1.0),
+                (getattr(self, "mon_scale", None), self.mon_vol_var, -60, 0,
+                 self._mon_volume_changed, 0.5, 0.1)):
             if scale is not None:
                 wheel(scale, var, lo, hi, cb, step, fine)
         # TX DSP sliders: wheel = 1 dB, and the value is sent immediately
@@ -1495,7 +1650,7 @@ class MiniTCI(tk.Tk):
     def _section(self, parent, title, expand=False, side=None):
         f = ttk.LabelFrame(parent, text=title, style="Sec.TLabelframe")
         f.pack(fill="both" if expand else "x", expand=expand, side=side,
-               padx=8, pady=(5, 1), anchor="n")
+               padx=8, pady=(3, 1), anchor="n")
         return f
 
     def _row(self, parent, top=3):
@@ -1694,6 +1849,20 @@ class MiniTCI(tk.Tk):
         self.pan_view_lbl.pack(side="left", padx=(4, 6))
         ttk.Button(dz2, text="Center", width=8,
                    command=self._pan_center).pack(side="left", padx=(2, 0))
+        self.ct_mode_lbl = tk.Label(dz2, text="click-tune: off", bg=C["panel"],
+                                    fg=C["dim"], font=("Segoe UI", 8))
+        self.ct_mode_lbl.pack(side="left", padx=(10, 0))
+        self.ct_hline_var = tk.BooleanVar(value=False)
+        self.ct_hline_chk = ttk.Checkbutton(dz2, text="H-line", variable=self.ct_hline_var,
+                                            command=self._ct_hline_toggled)
+        self.ct_hline_chk.pack(side="left", padx=(8, 0))
+        ttk.Label(dz2, text="IQ:", padding=(10, 0, 2, 0)).pack(side="left")
+        self.iq_rate_var = tk.StringVar(value=str(int(getattr(self.pan, "rate", 0) or 96000)))
+        self.iq_rate_box = ttk.Combobox(dz2, textvariable=self.iq_rate_var, width=7,
+                                        state="readonly",
+                                        values=["48000", "96000", "192000", "384000"])
+        self.iq_rate_box.pack(side="left")
+        self.iq_rate_box.bind("<<ComboboxSelected>>", self._iq_rate_selected)
         self._row(self.sec_display, top=2)          # breathing space only
 
         # ---------------- two columns: receivers left, transmit right -------
@@ -1786,6 +1955,8 @@ class MiniTCI(tk.Tk):
                           command=lambda k=key: self._noise_toggle("rx", k))
             b.pack(side="left", padx=2)
             self.noise_btns[("rx", key)] = b
+
+        self._build_rx_extras(self.sec_vfoa)
 
         # ======================= 4 SubVFOA =======================
         # Same presentation as VFO A and its OWN DSP chain: its own mode, filter
@@ -1977,6 +2148,8 @@ class MiniTCI(tk.Tk):
                                    fg=C["dim"], font=("Segoe UI", 9))
         self.tx_src_lbl.pack(side="left", padx=(10, 0))
 
+        self._build_tx_extras(self.sec_tx)
+
         # ========================= 6 LOG =========================
         # ---- station blocks, the same controls as the console's groups ----
         self._row(self.sec_tx, top=8)     # breathing space before the station blocks
@@ -2007,9 +2180,748 @@ class MiniTCI(tk.Tk):
 
 
         self.sec_log = self._section(self, "6 · LOG")
-        self.log = tk.Text(self.sec_log, height=5, bg="#ffffff", fg="#333333",
+        scr = self._row(self.sec_log, top=2)
+        ttk.Label(scr, text="Scenes:").pack(side="left", padx=(2, 2))
+        self.scene_btns = {}
+        for _idx in range(4):
+            _b = tk.Button(scr, text=f"Scene {_idx + 1}", width=9, relief="groove", bd=1,
+                           bg=C["panel"], fg=C["fg"], font=("Segoe UI", 8),
+                           command=lambda i=_idx: self._scene_recall(i))
+            _b.pack(side="left", padx=2)
+            self.scene_btns[_idx] = _b
+        tk.Button(scr, text="Store", width=6, relief="groove", bd=1, bg=C["panel"],
+                  fg=C["fg"], font=("Segoe UI", 8),
+                  command=self._scene_store).pack(side="left", padx=(6, 2))
+        tk.Label(scr, text="client-side scenes (not console memories)", bg=C["panel"],
+                 fg=C["dim"], font=("Segoe UI", 7)).pack(side="left", padx=(6, 0))
+        self.log = tk.Text(self.sec_log, height=3, bg="#ffffff", fg="#333333",
                            borderwidth=1, font=("Consolas", 8))
         self.log.pack(fill="x", padx=6, pady=(2, 6))
+    # ============ P0: normal-window parity controls and handlers ============
+    # Features that exist on the 50001 console server but not (yet) on the
+    # headless ports 50002-50008. P1 adds the headless handlers and removes the
+    # names from this tuple; until then the controls are disabled on those ports.
+    FULL_ONLY_FEATURES = (
+        "sql", "rit", "xit", "preamp", "step_att", "apf_nf", "vfo_ops",
+        "tx_filter", "tx_profile", "monitor", "tx_sensors",
+        "txdsp", "dexp", "station", "sub_agc", "nr_cycle")
+
+    def _feature_ok(self, name):
+        """True when the connected server implements the feature.
+        Disconnected: local editing is allowed (no command is sent)."""
+        if not getattr(self, "connected", False):
+            return True
+        if name == "iq_rate":
+            # 50001's iq_samplerate is an echo-only request; the headless ports
+            # really re-rate the per-client IQ stream.
+            return not getattr(self, "_is_full_tci", False)
+        if getattr(self, "_is_full_tci", False):
+            return True
+        return name not in self.FULL_ONLY_FEATURES
+
+    def _apply_capabilities(self):
+        """P0 capability gating: grey controls the connected server cannot honour."""
+        active = bool(getattr(self, "connected", False))
+        full = (not active) or bool(getattr(self, "_is_full_tci", False))
+
+        def st(w, ok):
+            if w is None:
+                return
+            try:
+                w.config(state="normal" if ok else "disabled")
+            except tk.TclError:
+                pass
+
+        for _key, d in getattr(self, "txdsp", {}).items():
+            st(d.get("scale"), full)
+        for _name in ("dexp_btn", "amp_mode_btn", "amp_pa_btn", "amp_tune_btn",
+                      "mfj_relay_btn", "sub_agc_box", "sub_agc_gain_scale",
+                      "sql_chk", "sql_scale", "rit_chk", "rit_entry", "xit_chk",
+                      "xit_entry", "preamp_box", "step_att_chk", "step_att_entry",
+                      "apf_btn", "nf_btn", "vfo_lock_btn", "vfo_sync_btn",
+                      "vfo_swap_btn", "tx_filter_lo_entry", "tx_filter_hi_entry",
+                      "tx_filter_apply_btn", "tx_profile_box", "mon_chk",
+                      "mon_scale"):
+            st(getattr(self, _name, None), full)
+        iqok = (not active) or (not bool(getattr(self, "_is_full_tci", False)))
+        st(getattr(self, "iq_rate_box", None), iqok)
+        lbl = getattr(self, "tx_meter_lbl", None)
+        if lbl is not None:
+            try:
+                if not full:
+                    lbl.config(text="TX power: n/a on headless port", fg=C["dim"])
+                elif "n/a" in str(lbl.cget("text")):
+                    lbl.config(text="TX power: -   SWR: -", fg=C["dim"])
+            except tk.TclError:
+                pass
+
+    # ---------------- extra UI rows ----------------
+    def _build_rx_extras(self, parent):
+        """P0: normal-window receiver controls that were missing in MiniTCI.
+        They live in the RXn section; 50001-only controls are disabled by
+        _apply_capabilities() while a headless port is connected."""
+        fr = self._row(parent, top=4)
+        ttk.Label(fr, text="Preset:").pack(side="left", padx=(2, 0))
+        self.filt_preset_var = tk.StringVar(
+            value=BW_PRESETS[4] if len(BW_PRESETS) > 4 else BW_PRESETS[0])
+        self.filt_preset_box = ttk.Combobox(fr, textvariable=self.filt_preset_var,
+                                            width=6, state="readonly", values=BW_PRESETS)
+        self.filt_preset_box.pack(side="left", padx=(2, 8))
+        self.filt_preset_box.bind("<<ComboboxSelected>>", self._filter_preset_selected)
+        ttk.Label(fr, text="Step:").pack(side="left", padx=(2, 0))
+        self.tune_step_var = tk.StringVar(value=str(int(getattr(self, "tune_step_hz", 50))))
+        self.tune_step_box = ttk.Combobox(fr, textvariable=self.tune_step_var, width=5,
+                                          state="readonly",
+                                          values=["1", "5", "10", "25", "50", "100", "500", "1000"])
+        self.tune_step_box.pack(side="left", padx=(2, 0))
+        self.tune_step_box.bind("<<ComboboxSelected>>", self._tune_step_selected)
+        self.apf_btn = tk.Button(fr, text="APF", width=4, relief="groove", bd=1,
+                                 bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                 command=self._apf_toggle)
+        self.apf_btn.pack(side="left", padx=(10, 2))
+        self.nf_btn = tk.Button(fr, text="NF", width=4, relief="groove", bd=1,
+                                bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                command=self._nf_toggle)
+        self.nf_btn.pack(side="left", padx=2)
+
+        ex = self._row(parent, top=4)
+        ttk.Label(ex, text="RX AF:").pack(side="left", padx=(2, 0))
+        self.rx_af_var = tk.DoubleVar(value=float(getattr(self, "rx_af_db", 0.0)))
+        self.rx_af_scale = ttk.Scale(ex, from_=-60, to=0, variable=self.rx_af_var,
+                                     length=110, command=self._rx_af_changed)
+        self.rx_af_scale.pack(side="left", padx=4)
+        self.rx_af_lbl = tk.Label(ex, text="0 dB", bg=C["panel"], fg=C["fg"],
+                                  font=("Consolas", 9, "bold"), width=6)
+        self.rx_af_lbl.pack(side="left")
+        self.mute_btn = tk.Button(ex, text="MUTE", width=6, relief="groove", bd=1,
+                                  bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                  command=self._mute_toggle)
+        self.mute_btn.pack(side="left", padx=(10, 2))
+        self.sql_var = tk.BooleanVar(value=bool(getattr(self, "sql_on", False)))
+        self.sql_chk = ttk.Checkbutton(ex, text="SQL", variable=self.sql_var,
+                                       command=self._sql_toggled)
+        self.sql_chk.pack(side="left", padx=(8, 2))
+        self.sql_level_var = tk.DoubleVar(value=float(getattr(self, "sql_level", -80)))
+        self.sql_scale = ttk.Scale(ex, from_=-140, to=0, variable=self.sql_level_var,
+                                   length=95, command=self._sql_level_changed)
+        self.sql_scale.pack(side="left", padx=2)
+        self.sql_lbl = tk.Label(ex, text="-80", bg=C["panel"], fg=C["fg"],
+                                font=("Consolas", 9, "bold"), width=4)
+        self.sql_lbl.pack(side="left")
+
+        ex2 = self._row(parent, top=3)
+        self.rit_var = tk.BooleanVar(value=bool(getattr(self, "rit_on", False)))
+        self.rit_chk = ttk.Checkbutton(ex2, text="RIT", variable=self.rit_var,
+                                       command=self._rit_toggled)
+        self.rit_chk.pack(side="left", padx=(2, 0))
+        self.rit_entry = ttk.Entry(ex2, width=6)
+        self.rit_entry.insert(0, str(int(getattr(self, "rit_hz", 0))))
+        self.rit_entry.pack(side="left", padx=(2, 0))
+        self.rit_entry.bind("<Return>", self._rit_offset_applied)
+        self.rit_entry.bind("<FocusOut>", self._rit_offset_applied)
+        self.xit_var = tk.BooleanVar(value=bool(getattr(self, "xit_on", False)))
+        self.xit_chk = ttk.Checkbutton(ex2, text="XIT", variable=self.xit_var,
+                                       command=self._xit_toggled)
+        self.xit_chk.pack(side="left", padx=(8, 0))
+        self.xit_entry = ttk.Entry(ex2, width=6)
+        self.xit_entry.insert(0, str(int(getattr(self, "xit_hz", 0))))
+        self.xit_entry.pack(side="left", padx=(2, 0))
+        self.xit_entry.bind("<Return>", self._xit_offset_applied)
+        self.xit_entry.bind("<FocusOut>", self._xit_offset_applied)
+        ttk.Label(ex2, text="Preamp/ATT:").pack(side="left", padx=(10, 2))
+        self.preamp_var = tk.StringVar(value=str(int(getattr(self, "rx_preamp_att", 0))))
+        self.preamp_box = ttk.Combobox(ex2, textvariable=self.preamp_var, width=5,
+                                       state="readonly",
+                                       values=["0", "-10", "-20", "-30", "-40", "-50"])
+        self.preamp_box.pack(side="left")
+        self.preamp_var.trace_add("write", self._preamp_changed)
+        self.step_att_var = tk.BooleanVar(value=bool(getattr(self, "rx_step_att_on", False)))
+        self.step_att_chk = ttk.Checkbutton(ex2, text="Step ATT", variable=self.step_att_var,
+                                            command=self._step_att_toggled)
+        self.step_att_chk.pack(side="left", padx=(8, 0))
+        self.step_att_entry = ttk.Entry(ex2, width=4)
+        self.step_att_entry.insert(0, str(int(getattr(self, "rx_step_att", 0))))
+        self.step_att_entry.pack(side="left", padx=2)
+        self.step_att_entry.bind("<Return>", self._step_att_applied)
+        self.step_att_entry.bind("<FocusOut>", self._step_att_applied)
+
+        ttk.Label(ex2, text="VFO:").pack(side="left", padx=(10, 2))
+        self.vfo_lock_btn = tk.Button(ex2, text="LOCK", width=6, relief="groove", bd=1,
+                                      bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                      command=self._vfo_lock_toggle)
+        self.vfo_lock_btn.pack(side="left", padx=2)
+        self.vfo_sync_btn = tk.Button(ex2, text="SYNC", width=6, relief="groove", bd=1,
+                                      bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                      command=self._vfo_sync_toggle)
+        self.vfo_sync_btn.pack(side="left", padx=2)
+        self.vfo_swap_btn = tk.Button(ex2, text="SWAP A/B", width=8, relief="groove", bd=1,
+                                      bg=C["panel"], fg=C["fg"], font=("Segoe UI", 9, "bold"),
+                                      command=self._vfo_swap)
+        self.vfo_swap_btn.pack(side="left", padx=2)
+        self.sm_avg_lbl = tk.Label(ex2, text="S avg: -", bg=C["panel"], fg=C["dim"],
+                                   font=("Consolas", 9))
+        self.sm_avg_lbl.pack(side="left", padx=(8, 0))
+
+    def _build_tx_extras(self, parent):
+        """P0: normal-window TX controls (filter, profile, monitor, meter)."""
+        tf = self._row(parent, top=5)
+        ttk.Label(tf, text="TX filter lo/hi:").pack(side="left", padx=(2, 2))
+        self.tx_filter_lo_entry = ttk.Entry(tf, width=6)
+        self.tx_filter_lo_entry.pack(side="left")
+        ttk.Label(tf, text="..").pack(side="left", padx=1)
+        self.tx_filter_hi_entry = ttk.Entry(tf, width=6)
+        self.tx_filter_hi_entry.pack(side="left")
+        for _e in (self.tx_filter_lo_entry, self.tx_filter_hi_entry):
+            _e.bind("<Return>", self._tx_filter_applied)
+            _e.bind("<FocusOut>", self._tx_filter_applied)
+        self.tx_filter_apply_btn = ttk.Button(tf, text="Apply", width=5,
+                                              command=self._tx_filter_applied)
+        self.tx_filter_apply_btn.pack(side="left", padx=4)
+        self.tx_filter_state_lbl = tk.Label(tf, text="", bg=C["panel"], fg=C["dim"],
+                                            font=("Consolas", 8))
+        self.tx_filter_state_lbl.pack(side="left", padx=(4, 0))
+        self._tx_filter_ui_sync(*getattr(self, "tx_filter_entries", (100, 2900)))
+
+        tp = self._row(parent, top=3)
+        ttk.Label(tp, text="TX profile:").pack(side="left", padx=(2, 2))
+        self.tx_profile_var = tk.StringVar(value="")
+        self.tx_profile_box = ttk.Combobox(tp, textvariable=self.tx_profile_var,
+                                           width=14, state="readonly", values=[])
+        self.tx_profile_box.pack(side="left")
+        self.tx_profile_box.bind("<<ComboboxSelected>>", self._tx_profile_selected)
+        self.mon_var = tk.BooleanVar(value=bool(getattr(self, "mon_on", False)))
+        self.mon_chk = ttk.Checkbutton(tp, text="MON", variable=self.mon_var,
+                                       command=self._mon_toggle)
+        self.mon_chk.pack(side="left", padx=(8, 2))
+        self.mon_vol_var = tk.DoubleVar(value=float(getattr(self, "mon_db", -20.0)))
+        self.mon_scale = ttk.Scale(tp, from_=-60, to=0, variable=self.mon_vol_var,
+                                   length=85, command=self._mon_volume_changed)
+        self.mon_scale.pack(side="left", padx=2)
+        self.mon_lbl = tk.Label(tp, text="-20 dB", bg=C["panel"], fg=C["fg"],
+                                font=("Consolas", 9, "bold"), width=6)
+        self.mon_lbl.pack(side="left")
+        self.tx_meter_lbl = tk.Label(tp, text="TX power: -   SWR: -", bg=C["panel"],
+                                     fg=C["dim"], font=("Consolas", 8))
+        self.tx_meter_lbl.pack(side="left", padx=(10, 0))
+
+    # ---------------- P0: receiver extra handlers ----------------
+    def _rx_af_changed(self, v):
+        try:
+            self.rx_af_db = max(-60.0, min(0.0, float(v)))
+        except (ValueError, TypeError):
+            return
+        self._update_rx_af_label()
+        if self.connected:
+            self.send(f"rx_volume:{self._rx_index()},0,{self.rx_af_db:.1f};")
+
+    def _update_rx_af_label(self):
+        try:
+            self.rx_af_lbl.config(text=f"{int(round(self.rx_af_db))} dB")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _paint_toggle_btn(self, btn, on, on_bg="#cfe0f5"):
+        try:
+            btn.config(relief="sunken" if on else "groove",
+                       bg=on_bg if on else C["panel"], fg=C["fg"])
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _set_mute(self, on):
+        self.mute_on = bool(on)
+        try:
+            self.mute_btn.config(text="MUTED" if self.mute_on else "MUTE",
+                                 bg=C["red"] if self.mute_on else C["panel"],
+                                 fg="#ffffff" if self.mute_on else C["fg"],
+                                 relief="sunken" if self.mute_on else "groove")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _mute_toggle(self):
+        self._set_mute(not self.mute_on)
+        if not self.connected:
+            self.logprint("connect first to use Mute")
+            return
+        self.send(f"mute:{str(self.mute_on).lower()};")
+        self.logprint("Mute " + ("on" if self.mute_on else "off"))
+
+    def _sql_toggled(self):
+        self.sql_on = bool(self.sql_var.get())
+        if not self.connected or not self._feature_ok("sql"):
+            return
+        self.send(f"sql_enable:{self._rx_index()},{str(self.sql_on).lower()};")
+        self.logprint("SQL " + ("on" if self.sql_on else "off"))
+
+    def _sql_level_changed(self, v):
+        try:
+            self.sql_level = max(-140, min(0, int(round(float(v)))))
+        except (ValueError, TypeError):
+            return
+        self._update_sql_label()
+        if self.connected and self._feature_ok("sql"):
+            self.send(f"sql_level:{self._rx_index()},{self.sql_level};")
+
+    def _update_sql_label(self):
+        try:
+            self.sql_lbl.config(text=str(int(self.sql_level)))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _set_rit_entry(self):
+        try:
+            self.rit_entry.delete(0, "end")
+            self.rit_entry.insert(0, str(int(self.rit_hz)))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _set_xit_entry(self):
+        try:
+            self.xit_entry.delete(0, "end")
+            self.xit_entry.insert(0, str(int(self.xit_hz)))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _rit_toggled(self):
+        self.rit_on = bool(self.rit_var.get())
+        if self.connected and self._feature_ok("rit"):
+            self.send(f"rit_enable:{self._rx_index()},{str(self.rit_on).lower()};")
+
+    def _xit_toggled(self):
+        self.xit_on = bool(self.xit_var.get())
+        if self.connected and self._feature_ok("xit"):
+            self.send(f"xit_enable:{self._rx_index()},{str(self.xit_on).lower()};")
+
+    def _rit_offset_applied(self, *_a):
+        try:
+            val = int(float(self.rit_entry.get()))
+        except (ValueError, TypeError, tk.TclError):
+            self._set_rit_entry()
+            return
+        self.rit_hz = max(-9999, min(9999, val))
+        self._set_rit_entry()
+        if self.connected and self._feature_ok("rit"):
+            self.send(f"rit_offset:{self._rx_index()},{self.rit_hz};")
+
+    def _xit_offset_applied(self, *_a):
+        try:
+            val = int(float(self.xit_entry.get()))
+        except (ValueError, TypeError, tk.TclError):
+            self._set_xit_entry()
+            return
+        self.xit_hz = max(-9999, min(9999, val))
+        self._set_xit_entry()
+        if self.connected and self._feature_ok("xit"):
+            self.send(f"xit_offset:{self._rx_index()},{self.xit_hz};")
+
+    def _preamp_changed(self, *_a):
+        if getattr(self, "_preamp_busy", False):
+            return
+        try:
+            val = int(self.preamp_var.get())
+        except (ValueError, TypeError, tk.TclError):
+            return
+        self.rx_preamp_att = val
+        if self.connected and self._feature_ok("preamp"):
+            self.send(f"rx_preamp_att_ex:{self._rx_index()},{val};")
+
+    def _set_step_att_entry(self):
+        try:
+            self.step_att_entry.delete(0, "end")
+            self.step_att_entry.insert(0, str(int(self.rx_step_att)))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _step_att_toggled(self):
+        self.rx_step_att_on = bool(self.step_att_var.get())
+        if self.connected and self._feature_ok("step_att"):
+            self.send(f"rx_step_att_enabled_ex:{self._rx_index()},{str(self.rx_step_att_on).lower()};")
+
+    def _step_att_applied(self, *_a):
+        try:
+            val = int(float(self.step_att_entry.get()))
+        except (ValueError, TypeError, tk.TclError):
+            self._set_step_att_entry()
+            return
+        self.rx_step_att = max(0, min(31, val))
+        self._set_step_att_entry()
+        if self.connected and self._feature_ok("step_att"):
+            self.send(f"rx_step_att_ex:{self._rx_index()},{self.rx_step_att};")
+
+    def _apf_toggle(self):
+        self.rx_apf_on = not self.rx_apf_on
+        self._paint_toggle_btn(self.apf_btn, self.rx_apf_on)
+        if self.connected and self._feature_ok("apf_nf"):
+            self.send(f"rx_apf_enable:{self._rx_index()},{str(self.rx_apf_on).lower()};")
+
+    def _nf_toggle(self):
+        self.rx_nf_on = not self.rx_nf_on
+        self._paint_toggle_btn(self.nf_btn, self.rx_nf_on)
+        if self.connected and self._feature_ok("apf_nf"):
+            self.send(f"rx_nf_enable:{self._rx_index()},{str(self.rx_nf_on).lower()};")
+
+    def _vfo_lock_toggle(self):
+        self.vfo_lock_on = not self.vfo_lock_on
+        self._paint_toggle_btn(self.vfo_lock_btn, self.vfo_lock_on)
+        if self.connected and self._feature_ok("vfo_ops"):
+            self.send(f"vfo_lock:{self._rx_index()},0,{str(self.vfo_lock_on).lower()};")
+
+    def _vfo_sync_toggle(self):
+        self.vfo_sync_on = not self.vfo_sync_on
+        self._paint_toggle_btn(self.vfo_sync_btn, self.vfo_sync_on)
+        if self.connected and self._feature_ok("vfo_ops"):
+            self.send(f"vfo_sync_ex:{str(self.vfo_sync_on).lower()};")
+
+    def _vfo_swap(self):
+        if not self.connected:
+            self.logprint("connect first to swap VFOs")
+            return
+        if not self._feature_ok("vfo_ops"):
+            self.logprint("VFO swap is a 50001-only control")
+            return
+        self.send("vfo_swap_ex;")
+        self.logprint("VFO swap A/B requested")
+        self.after(400, self._query_vfo_state)
+
+    def _query_vfo_state(self):
+        if not self.connected:
+            return
+        try:
+            self.send(f"vfo:{self._vfo_addr()};")
+            self.send(f"modulation:{self._rx_index()};")
+            self.send(f"rx_filter_band:{self._rx_index()};")
+            if getattr(self, "_is_full_tci", False):
+                self.send(f"vfoasub:{self._rx_index()};")
+                self.send("tx_filter_band_ex;")
+            else:
+                self.send("subrx_state:0;")
+        except Exception:
+            pass
+
+    # ---------------- P0: filter preset / tune step ----------------
+    def _filter_preset_selected(self, *_a):
+        idx = BW_PRESETS.index(self.filt_preset_var.get()) if self.filt_preset_var.get() in BW_PRESETS else 4
+        mode = self.mode_var.get()
+        if mode in ("DRM", "SPEC", "FM"):
+            self._filt_preset_sync(4)
+            return
+        filt = _thetis_filter(mode, idx)
+        if filt is None:
+            return
+        filt = self._constrain_filter(filt[0], filt[1], mode)
+        self._filter_entries_set(filt)
+        self.pan.filt = filt
+        self._sync_filtw_slider(filt)
+        if self.connected:
+            self._send_filter_band(filt[0], filt[1])
+        self.logprint(f"VFO A filter preset {self.filt_preset_var.get()} -> {filt[0]}..{filt[1]} Hz")
+
+    def _filt_preset_sync(self, idx):
+        try:
+            if 0 <= idx < len(BW_PRESETS):
+                self.filt_preset_var.set(BW_PRESETS[idx])
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _iq_rate_selected(self, *_a):
+        try:
+            rate = int(self.iq_rate_var.get())
+        except (ValueError, tk.TclError):
+            return
+        if not self.connected:
+            return
+        if not self._feature_ok("iq_rate"):
+            self.logprint("IQ rate is fixed by the console on the 50001 server")
+            return
+        self.send(f"iq_samplerate:{rate};")
+        self.logprint(f"IQ samplerate -> {rate}")
+
+    def _iq_rate_sync(self, rate):
+        try:
+            r = int(rate)
+            if str(r) in ("48000", "96000", "192000", "384000"):
+                self.iq_rate_var.set(str(r))
+        except (ValueError, TypeError, tk.TclError):
+            pass
+
+    def _ct_hline_toggled(self):
+        try:
+            self.pan.ct_hline = bool(self.ct_hline_var.get())
+            self.pan._draw_ct_crosshair()
+        except Exception:
+            pass
+
+    def _tune_step_selected(self, *_a):
+        try:
+            self.tune_step_hz = max(1, int(self.tune_step_var.get()))
+        except (ValueError, tk.TclError):
+            self.tune_step_hz = 50
+
+    # ---------------- P0: TX filter / profile / monitor / meter ----------------
+    def _tx_filter_ui_sync(self, lo, hi):
+        try:
+            lo = float(lo)
+            hi = float(hi)
+            if lo > hi:
+                lo, hi = hi, lo
+            self.tx_filter_raw = (lo, max(hi, lo + 100.0))
+            self.tx_filter_entries = (lo, hi)
+            self._txf_updating = True
+            try:
+                self.tx_filter_lo_entry.delete(0, "end")
+                self.tx_filter_lo_entry.insert(0, str(int(round(lo))))
+                self.tx_filter_hi_entry.delete(0, "end")
+                self.tx_filter_hi_entry.insert(0, str(int(round(hi))))
+            finally:
+                self._txf_updating = False
+            self.tx_filter_state_lbl.config(text=f"{int(round(lo))}..{int(round(hi))} Hz")
+        except (tk.TclError, AttributeError, TypeError, ValueError):
+            pass
+
+    def _tx_filter_applied(self, *_a):
+        if getattr(self, "_txf_updating", False):
+            return
+        try:
+            lo = int(float(self.tx_filter_lo_entry.get()))
+            hi = int(float(self.tx_filter_hi_entry.get()))
+        except (ValueError, TypeError, tk.TclError):
+            self._tx_filter_ui_sync(*getattr(self, "tx_filter_entries", (100, 2900)))
+            return
+        lo, hi = max(0, lo), max(0, hi)
+        if lo > hi:
+            lo, hi = hi, lo
+        hi = max(hi, lo + 100)
+        self._tx_filter_ui_sync(lo, hi)
+        if not self.connected:
+            return
+        if not self._feature_ok("tx_filter"):
+            self.logprint("TX filter is a 50001-only control")
+            return
+        self.send(f"tx_filter_band_ex:{lo},{hi};")
+        self.logprint(f"TX filter {lo}..{hi} Hz")
+
+    def _set_tx_profiles(self, v):
+        # 50001 sends the names comma separated with no braces or quoting;
+        # tolerate braced and unbraced forms.
+        raw = str(v).strip().strip(";")
+        parts = raw.replace("{", "").replace("}", "").split(",")
+        names = []
+        for item in parts:
+            item = item.strip()
+            if item and item not in names:
+                names.append(item)
+        if not names:
+            return
+        try:
+            self.tx_profile_box.config(values=names)
+            self.tx_profiles = names
+            cur = self.tx_profile_var.get()
+            if (not cur or cur not in names) and self.tx_profile in names:
+                self.tx_profile_var.set(self.tx_profile)
+        except tk.TclError:
+            pass
+
+    def _tx_profile_selected(self, *_a):
+        name = self.tx_profile_var.get()
+        if not name or not self.connected or not self._feature_ok("tx_profile"):
+            return
+        self.send(f"tx_profile_ex:{name};")
+        self.logprint("TX profile -> " + name)
+
+    def _mon_toggle(self):
+        self.mon_on = bool(self.mon_var.get())
+        if self.connected and self._feature_ok("monitor"):
+            self.send(f"mon_enable:{str(self.mon_on).lower()};")
+
+    def _mon_volume_changed(self, v):
+        try:
+            self.mon_db = max(-60.0, min(0.0, float(v)))
+        except (ValueError, TypeError):
+            return
+        self._update_mon_label()
+        if self.connected and self._feature_ok("monitor"):
+            self.send(f"mon_volume:{self.mon_db:.1f};")
+
+    def _update_mon_label(self):
+        try:
+            self.mon_lbl.config(text=f"{int(round(self.mon_db))} dB")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _tx_meter_update(self):
+        try:
+            if not self._feature_ok("tx_sensors"):
+                self.tx_meter_lbl.config(text="TX power: n/a on headless port", fg=C["dim"])
+                return
+            self.tx_meter_lbl.config(
+                text=f"TX {self.tx_rms_w:.1f} W rms · {self.tx_peak_w:.1f} W pk · SWR {self.tx_swr:.1f}",
+                fg=C["fg"])
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _tx_meter_reset(self):
+        try:
+            if self._feature_ok("tx_sensors"):
+                self.tx_meter_lbl.config(text="TX power: -   SWR: -", fg=C["dim"])
+            else:
+                self.tx_meter_lbl.config(text="TX power: n/a on headless port", fg=C["dim"])
+        except (tk.TclError, AttributeError):
+            pass
+
+    # ---------------- P0: echo handling for the new controls ----------------
+    def _handle_extra(self, k, v):
+        """Handle the echo frames of the P0 controls. Returns True when the key
+        belongs here (the caller continues to the next key)."""
+        try:
+            if k == "band":
+                p = str(v).split(",")
+                if len(p) >= 2 and int(p[0]) == self._rx_index():
+                    raw = p[1].strip()
+                    name = next((b[0] for b in BANDS
+                                 if b[0].lower() == raw.lower()), None)
+                    if name:
+                        self.server_band = name
+                        if not getattr(self, "_loading", False):
+                            self._band_busy = True
+                            try:
+                                self.band_var.set(name)
+                            finally:
+                                self._band_busy = False
+                return True
+            if k == "rx_volume":
+                p = str(v).split(",")
+                if len(p) >= 3 and int(p[0]) == self._rx_index() and int(p[1]) == 0:
+                    self.rx_af_db = max(-60.0, min(0.0, float(p[2])))
+                    self.rx_af_var.set(self.rx_af_db)
+                    self._update_rx_af_label()
+                return True
+            if k == "mute":
+                self._set_mute(str(v).strip().lower() == "true")
+                return True
+            if k == "sql_enable":
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    self.sql_on = p[1].strip().lower() == "true"
+                    self.sql_var.set(self.sql_on)
+                return True
+            if k == "sql_level":
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    self.sql_level = max(-140, min(0, int(round(float(p[1])))))
+                    self.sql_level_var.set(self.sql_level)
+                    self._update_sql_label()
+                return True
+            if k in ("rit_enable", "xit_enable"):
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    on = p[1].strip().lower() == "true"
+                    if k == "rit_enable":
+                        self.rit_on = on
+                        self.rit_var.set(on)
+                    else:
+                        self.xit_on = on
+                        self.xit_var.set(on)
+                return True
+            if k in ("rit_offset", "xit_offset"):
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    hz = max(-9999, min(9999, int(round(float(p[1])))))
+                    if k == "rit_offset":
+                        self.rit_hz = hz
+                        self._set_rit_entry()
+                    else:
+                        self.xit_hz = hz
+                        self._set_xit_entry()
+                return True
+            if k == "rx_preamp_att_ex":
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    val = int(round(float(p[1])))
+                    near = min([0, -10, -20, -30, -40, -50], key=lambda a: abs(a - val))
+                    self.rx_preamp_att = near
+                    self._preamp_busy = True
+                    try:
+                        self.preamp_var.set(str(near))
+                    finally:
+                        self._preamp_busy = False
+                return True
+            if k == "rx_step_att_ex":
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    self.rx_step_att = max(0, min(31, int(round(float(p[1])))))
+                    self._set_step_att_entry()
+                return True
+            if k == "rx_step_att_enabled_ex":
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    self.rx_step_att_on = p[1].strip().lower() == "true"
+                    self.step_att_var.set(self.rx_step_att_on)
+                return True
+            if k in ("rx_apf_enable", "rx_nf_enable"):
+                p = str(v).split(",")
+                if int(p[0]) == self._rx_index():
+                    on = p[1].strip().lower() == "true"
+                    if k == "rx_apf_enable":
+                        self.rx_apf_on = on
+                        self._paint_toggle_btn(self.apf_btn, on)
+                    else:
+                        self.rx_nf_on = on
+                        self._paint_toggle_btn(self.nf_btn, on)
+                return True
+            if k == "vfo_lock":
+                p = str(v).split(",")
+                if len(p) >= 3 and int(p[0]) == self._rx_index() and int(p[1]) == 0:
+                    self.vfo_lock_on = p[2].strip().lower() == "true"
+                    self._paint_toggle_btn(self.vfo_lock_btn, self.vfo_lock_on)
+                return True
+            if k == "vfo_sync_ex":
+                self.vfo_sync_on = str(v).strip().lower() == "true"
+                self._paint_toggle_btn(self.vfo_sync_btn, self.vfo_sync_on)
+                return True
+            if k == "tx_profile_ex":
+                name = str(v).strip()
+                if name:
+                    self.tx_profile = name
+                    try:
+                        self.tx_profile_var.set(name)
+                    except tk.TclError:
+                        pass
+                return True
+            if k == "tx_profiles_ex":
+                self._set_tx_profiles(v)
+                return True
+            if k == "mon_enable":
+                self.mon_on = str(v).strip().lower() == "true"
+                self.mon_var.set(self.mon_on)
+                return True
+            if k == "mon_volume":
+                try:
+                    db = max(-60.0, min(0.0, float(str(v).strip())))
+                except (ValueError, TypeError):
+                    return True
+                self.mon_db = db
+                self.mon_vol_var.set(db)
+                self._update_mon_label()
+                return True
+            if k == "rx_channel_sensors_ex":
+                p = str(v).split(",")
+                if len(p) >= 5 and int(p[0]) == self._rx_index():
+                    chan = int(p[1])
+                    if chan in (0, 1):
+                        avg = float(p[3])
+                        peak = float(p[4])
+                        self.rx_meter_avg[chan] = avg
+                        self.rx_meter_peak[chan] = peak
+                        if chan == 0:
+                            try:
+                                self.sm_avg_lbl.config(
+                                    text=f"S avg: {avg:.1f} pk: {peak:.1f}")
+                            except (tk.TclError, AttributeError):
+                                pass
+                return True
+        except (ValueError, TypeError, IndexError, tk.TclError):
+            return True
+        return False
+
     # ---------------- audio out ----------------
     def _open_output(self):
         self._audio_open_attempt = time.time()
@@ -2519,6 +3431,9 @@ class MiniTCI(tk.Tk):
         if not self.connected:
             self.logprint("station block: no TCI connection")
             return
+        if not self._feature_ok("station"):
+            self.logprint("station blocks are 50001-only controls")
+            return
         self.logprint("station: sending " + what + " (server drives the console)")
         if what == "amp_mode":
             self.send("amp_mode:" + ("standby" if self.amp["operate"] else "operate") + ";")
@@ -2900,7 +3815,7 @@ class MiniTCI(tk.Tk):
             self._audio_reopen_requested = True
             self._audio_wd_last = 0.0
             self.conn_btn.config(text="Disconnect")
-            self.state_lbl.config(text="● connected", fg=C["green"])
+            self.state_lbl.config(text="● connected" + ("" if getattr(self, "_is_full_tci", False) else " · headless"), fg=C["green"])
             self.send("iq_samplerate;")   # follow the server's own IQ rate
             self.send(f"iq_start:{self._rx_index()};")
             self.send(f"audio_start:{self._trx_idx};")
@@ -2972,6 +3887,38 @@ class MiniTCI(tk.Tk):
             # route audio per the saved main/sub/both selection - NOT the raw
             # balance slider (which only matters in 'both' mode)
             self._apply_audio_selection(force=True)
+            # ---- P0: capability gating + normal-window parity queries ----
+            self._apply_capabilities()
+            if self._is_full_tci:
+                self.send(f"band:{self._rx_index()};")
+                self.send("mute;")
+                self.send(f"rx_volume:{self._rx_index()},0;")
+            if self._feature_ok("sql"):
+                self.send(f"sql_enable:{self._rx_index()};")
+                self.send(f"sql_level:{self._rx_index()};")
+            if self._feature_ok("rit"):
+                self.send(f"rit_enable:{self._rx_index()};")
+                self.send(f"rit_offset:{self._rx_index()};")
+                self.send(f"xit_enable:{self._rx_index()};")
+                self.send(f"xit_offset:{self._rx_index()};")
+            if self._feature_ok("preamp"):
+                self.send(f"rx_preamp_att_ex:{self._rx_index()};")
+                self.send(f"rx_step_att_enabled_ex:{self._rx_index()};")
+                self.send(f"rx_step_att_ex:{self._rx_index()};")
+                self.send(f"rx_apf_enable:{self._rx_index()};")
+                self.send(f"rx_nf_enable:{self._rx_index()};")
+                self.send(f"vfo_lock:{self._rx_index()},0;")
+                self.send("vfo_sync_ex;")
+            if self._feature_ok("tx_filter"):
+                self.send("tx_filter_band_ex;")
+                self.send("tx_profiles_ex;")
+                self.send("tx_profile_ex;")
+            if self._feature_ok("monitor"):
+                self.send("mon_enable;")
+                self.send("mon_volume;")
+            self._tx_meter_reset()
+            self.logprint("P0 normal-window controls: " + ("full set" if self._is_full_tci
+                          else "headless port - 50001-only controls disabled"))
             if getattr(self, "_is_full_tci", False):
                 # 50001: MiniTCI is the AGC master. Push saved state to Thetis.
                 # agc_gain is the unified gain path (server routes it through the
@@ -3008,6 +3955,7 @@ class MiniTCI(tk.Tk):
                 self._tx_visuals()
             self.conn_btn.config(text="Connect")
             self.state_lbl.config(text="● disconnected", fg=C["dim"])
+            self._apply_capabilities()
             if was and not self._manual_disconnect:
                 self.logprint("connection lost - reconnecting automatically")
                 self._schedule_reconnect()
@@ -3106,6 +4054,8 @@ class MiniTCI(tk.Tk):
 
     def _handle(self, d):
         for k, v in d.items():
+            if self._handle_extra(k, v):
+                continue
             if k in ("rx_nr_enable", "rx_nr_enable_ex",
                      "rx_anf_enable", "rx_nb_enable", "rx_bin_enable",
                      "sub_nr", "sub_nr_enable_ex", "sub_anf", "sub_snb",
@@ -3527,7 +4477,13 @@ class MiniTCI(tk.Tk):
             elif k == "tx_sensors" and v:
                 # tx_sensors:<rx>,<mic dBm>,<rms W>,<peak W>,<swr>;
                 try:
-                    self.tx_mic_dbm = float(str(v).split(",")[1])
+                    p = str(v).split(",")
+                    if len(p) >= 5:
+                        self.tx_mic_dbm = float(p[1])
+                        self.tx_rms_w = float(p[2])
+                        self.tx_peak_w = float(p[3])
+                        self.tx_swr = float(p[4])
+                        self._tx_meter_update()
                 except (ValueError, IndexError):
                     pass
             elif k == "rx_channel_sensors" and v:
@@ -3569,11 +4525,13 @@ class MiniTCI(tk.Tk):
                         if lo > hi:
                             lo, hi = hi, lo
                         self.tx_filter_raw = (lo, max(hi, lo + 100.0))
+                        self._tx_filter_ui_sync(lo, hi)
                     except (TypeError, ValueError):
                         pass
             elif k == "iq_samplerate" and v:
                 try:
                     self._apply_iq_rate(float(int(v)))
+                    self._iq_rate_sync(int(v))
                 except ValueError:
                     pass
             # ---- H1: AGC echo handlers update the UI from the server state ----
@@ -3810,6 +4768,17 @@ class MiniTCI(tk.Tk):
             self.logprint("connect first to use the noise controls")
             return
         if key == "nr":
+            if group == "rx" and not self._feature_ok("nr_cycle"):
+                # P0: headless ports only implement rx_nr_enable (NR1 on/off);
+                # the NR1..NR4 cycle arrives with the P1 server parity pass.
+                on = not bool(self.rx_noise.get("nr"))
+                self.rx_noise["nr"] = on
+                self.rx_nr_mode = 1 if on else 0
+                self.send(f"rx_nr_enable:{self._rx_index()},{str(on).lower()};")
+                self._refresh_noise_buttons()
+                self.logprint(f"RX{self._rx_number()} NR "
+                              f"{'NR1' if on else 'off'} (headless: NR1 only)")
+                return
             # Thetis NR button: off -> NR1 -> NR2 -> NR3 -> NR4 -> off.
             mode = (self.rx_nr_mode if group == "rx" else self.sub_nr_mode) + 1
             if mode > 4:
@@ -3955,6 +4924,8 @@ class MiniTCI(tk.Tk):
         self.send(f"sub_filter:{self._rx_index()},{int(lo)},{int(hi)};")
 
     def _sub_send_agc(self):
+        if not self._feature_ok("sub_agc"):
+            return
         if not self._sub_enabled():
             return
         self.send(f"sub_agc_mode:{self._rx_index()},{self._agc_mode_to_tci(self.sub_agc_var.get())};")
@@ -4495,6 +5466,15 @@ class MiniTCI(tk.Tk):
         if getattr(self, "_band_busy", False):
             return                      # dropdown is following the VFO, not driving it
         name = self.band_var.get()
+        # P0: on 50001 TRX 1 (= RX2) the console owns a real band stack; ask the
+        # server instead of only jumping locally. RX1's band follows its VFO, and
+        # headless ports have no band command yet (P1 adds it).
+        if (self.connected and getattr(self, "_is_full_tci", False)
+                and self._rx_index() == 1):
+            self._band_stack_current = name
+            self.send(f"band:1,{name};")
+            self.logprint(f"band -> {name} (server RX2 band stack)")
+            return
         prev = getattr(self, "_band_stack_current", None)
         if prev and prev != name:
             self._band_stack_save()
@@ -4541,6 +5521,7 @@ class MiniTCI(tk.Tk):
             return   # echo from the server - already in sync
         self.mode = self.mode_var.get()
         self._apply_cw_display_shift()
+        self._filt_preset_sync(4)
         filt = _thetis_filter(self.mode_var.get(), 4)   # mode default (F5)
         self._filter_entries_set(filt if filt is not None else (-48000, 48000))
         self.send(f"modulation:{self._rx_index()},{self.mode};")
@@ -5047,7 +6028,13 @@ class MiniTCI(tk.Tk):
         if not self.pan.center_hz:
             return
         self._ct_mode = (getattr(self, "_ct_mode", 0) + 1) % 3
-        self.pan.set_ct_cursor(self._ct_mode, e.x)
+        self.pan.set_ct_cursor(self._ct_mode, e.x, e.y)
+        try:
+            self.ct_mode_lbl.config(text={0: "click-tune: off",
+                                         1: "click-tune: A (yellow)",
+                                         2: "click-tune: B (blue)"}[self._ct_mode])
+        except (tk.TclError, AttributeError):
+            pass
         if self._ct_mode == 1:
             self.logprint("click-tune: YELLOW crosshair - left click sets RXn")
         elif self._ct_mode == 2:
@@ -5275,7 +6262,7 @@ class MiniTCI(tk.Tk):
             return
         if getattr(self, "_ct_mode", 0):
             self._set_edge_hover(None)
-            self.pan.set_ct_cursor(self._ct_mode, e.x)
+            self.pan.set_ct_cursor(self._ct_mode, e.x, e.y)
             return
         # Thetis: SizeWE (<->) over a filter edge, highlight that edge.
         edge = self._filter_edge_hit(e.x)
@@ -5288,7 +6275,7 @@ class MiniTCI(tk.Tk):
         # the armed mode itself survives.
         self._set_edge_hover(None)
         if getattr(self, "_ct_mode", 0):
-            self.pan.set_ct_cursor(self._ct_mode, -1)
+            self.pan.set_ct_cursor(self._ct_mode, -1, -1)
 
     def _pan_wheel(self, e):
         # Quisk OnWheel: fine-tune the VFO under the cursor (VFO B's blue
@@ -5300,8 +6287,8 @@ class MiniTCI(tk.Tk):
         if target is None:
             return
         delta = getattr(e, "delta", 120)
-        fine = bool(e.state & 0x0001)      # Shift held = fine steps
-        step = 10 if fine else 50
+        base = max(1, int(getattr(self, "tune_step_hz", 50)))
+        step = max(1, base // 5) if (e.state & 0x0001) else base
         d = step if delta > 0 else -step
         if target == "B" and self._sub_enabled():
             self._sub_tune_to(max(0, self.sub_hz + d))
@@ -5325,7 +6312,7 @@ class MiniTCI(tk.Tk):
                                  relief="sunken" if self.dexp_on else "raised")
         except tk.TclError:
             pass
-        if send and self.connected:
+        if send and self.connected and self._feature_ok("dexp"):
             # keep the console's threshold, only switch the gate on or off
             self.send(f"tx_dexp:0,{int(self.dexp_threshold)},"
                       f"{'true' if self.dexp_on else 'false'};")
@@ -5414,6 +6401,9 @@ class MiniTCI(tk.Tk):
 
     def _txdsp_send(self, key):
         if getattr(self, "_txdsp_busy", False):
+            return
+        if not self._feature_ok("txdsp"):
+            self.logprint("TX DSP controls are not available on this headless port")
             return
         d = self.txdsp[key]
         val = int(round(float(d["var"].get())))
