@@ -40,7 +40,11 @@ namespace Thetis
             public bool Bin;                      // binaural panel
             public double Gain = 1.0;             // sub audio panel gain
             public AGCMode AgcMode = AGCMode.MED;
-            public double AgcGainDb = 20.0;
+            // H2 fix 2026-12-20: this is the AGC TOP in auto modes (and the fixed gain
+            // in FIXD). It must match the top SetEnabled applies and the value the
+            // client GETs: when P1 began honouring sub_agc_gain, the old 20 dB state
+            // overwrote the 90 dB enable top and made the sub channel nearly silent.
+            public double AgcGainDb = 90.0;
             public bool Follow;                   // H1: takes the port receiver's set (frequency aside)
         }
 
@@ -130,7 +134,7 @@ namespace Thetis
                     WDSP.SetRXASNBAOutputBandwidth(Ch(rx, 1), s.FilterLow, s.FilterHigh);
                     WDSP.SetRXAAGCMode(Ch(rx, 1), s.AgcMode);
                     ApplyAgcPreset(Ch(rx, 1), s.AgcMode);
-                    WDSP.SetRXAAGCTop(Ch(rx, 1), 90.0);
+                    WDSP.SetRXAAGCTop(Ch(rx, 1), s.AgcGainDb);
                     WDSP.SetRXAAGCFixed(Ch(rx, 1), s.AgcGainDb);
                     WDSP.SetRXAPanelGain1(Ch(rx, 1), 0.5);
                     ApplyBalance(rx, s.Balance);
@@ -150,7 +154,7 @@ namespace Thetis
                 {
                     WDSP.SetRXAAGCMode(Ch(rx, 1), s.AgcMode);
                     ApplyAgcPreset(Ch(rx, 1), s.AgcMode);
-                    WDSP.SetRXAAGCTop(Ch(rx, 1), 90.0);
+                    WDSP.SetRXAAGCTop(Ch(rx, 1), s.AgcGainDb);
                 }
                 s.Enabled = on;
                 // H1 (audio fix 2026-11-21): switching the sub off must give the main channel its

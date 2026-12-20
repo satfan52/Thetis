@@ -1186,26 +1186,73 @@ namespace Thetis
         // matching the convention where stronger signal = higher (less negative) value.
         private void SendSMeterFrame()
         {
-            double rms;
-            int n;
+            // H2 fix: report WDSP's per-channel meters like 50001 instead of the
+            // RMS of the selected TCI audio mix. The old audio-RMS frame put the
+            // SUB level under the main bar when Audio=Sub and gave the sub bar no
+            // source at all, so the sub S meter was always flat. Channel 0 = VFO A,
+            // channel 1 = the sub VFO. Audio RMS stays as a fallback if WDSP has
+            // no reading yet.
+            int rxS = _server.BaseRxIndex;
+            double audioDbfs = -160.0;
+            bool haveAudio = false;
             lock (_audioLock)
             {
-                rms = _sMeterAccumSquared;
-                n = _sMeterSampleCount;
+                if (_sMeterSampleCount > 0)
+                {
+                    double meanSq = _sMeterAccumSquared / _sMeterSampleCount;
+                    double rmsLevel = Math.Sqrt(meanSq);
+                    audioDbfs = 20.0 * Math.Log10(rmsLevel);
+                    if (double.IsNaN(audioDbfs) || double.IsInfinity(audioDbfs)) audioDbfs = -160.0;
+                    if (audioDbfs < -160.0) audioDbfs = -160.0;
+                    if (audioDbfs > 0.0) audioDbfs = 0.0;
+                    haveAudio = true;
+                }
                 _sMeterAccumSquared = 0.0;
                 _sMeterSampleCount = 0;
             }
 
-            if (n <= 0) return;
-            double meanSq = rms / n;
-            double rmsLevel = Math.Sqrt(meanSq);
-            double dbfs = 20.0 * Math.Log10(rmsLevel);
-            if (double.IsNaN(dbfs) || double.IsInfinity(dbfs)) dbfs = -160.0;
-            if (dbfs < -160.0) dbfs = -160.0;
-            if (dbfs > 0.0) dbfs = 0.0;
+            double mainPk = -400.0;
+            double mainAv = -400.0;
+            try
+            {
+                // direct channel (2*rx) - WDSP.CalculateRXMeter's id() only covers rx 0..1
+                mainPk = WDSP.GetRXAMeter(2 * rxS, WDSP.rxaMeterType.RXA_S_PK);
+                mainAv = WDSP.GetRXAMeter(2 * rxS, WDSP.rxaMeterType.RXA_S_AV);
+            }
+            catch { }
+            if (double.IsNaN(mainPk) || mainPk < -200.0)
+            {
+                mainPk = haveAudio ? audioDbfs : -400.0;
+                mainAv = mainPk;
+            }
+            if (double.IsNaN(mainAv) || mainAv < -200.0) mainAv = mainPk;
 
-            SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture, "rx_sensors:0,{0:F1};", dbfs));
-            SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture, "rx_channel_sensors:0,0,{0:F1},{1:F1},{1:F1};", dbfs, dbfs));
+            SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "rx_sensors:0,{0:F1};", mainPk));
+            SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "rx_channel_sensors:0,0,{0:F1};", mainPk));
+            SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "rx_channel_sensors_ex:0,0,{0:F1},{1:F1},{2:F1};", mainPk, mainAv, mainPk));
+
+            if (HeadlessSubRX.IsEnabled(rxS))
+            {
+                double subPk = -400.0;
+                double subAv = -400.0;
+                try
+                {
+                    subPk = WDSP.GetRXAMeter(2 * rxS + 1, WDSP.rxaMeterType.RXA_S_PK);
+                    subAv = WDSP.GetRXAMeter(2 * rxS + 1, WDSP.rxaMeterType.RXA_S_AV);
+                }
+                catch { }
+                if (!double.IsNaN(subPk) && subPk >= -200.0)
+                {
+                    if (double.IsNaN(subAv) || subAv < -200.0) subAv = subPk;
+                    SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "rx_channel_sensors:0,1,{0:F1};", subPk));
+                    SendTextFrame(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "rx_channel_sensors_ex:0,1,{0:F1},{1:F1},{2:F1};", subPk, subAv, subPk));
+                }
+            }
         }
 
         public void SendTxChrono(int receiver)
