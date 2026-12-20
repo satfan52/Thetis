@@ -8685,6 +8685,22 @@ namespace Thetis
         // full-window view is left - the audio stops and the tag stays; clicking that window
         // again resumes the audio. Live audio and the remembered tag are therefore separate.
         private int _h1SpareListenMask = 0;
+        // H2: TCI clients claim RX tags without touching the local listen/audio path.
+        // Counts per receiver (main/sub on/off follows the receiver's SUB state).
+        private readonly object _h1TciRxClaimLock = new object();
+        private readonly int[] _h1TciRxClaimCount = new int[8];
+        // H2: idle TCI split/tx-source changes must not move the Thetis TX tag; the
+        // console only arms the sub tick and shows the tag on an accepted PTT/TUNE.
+        private bool _h1TciSplitSuppressTicks = false;
+        private bool _h1TciSelectingTx = false;
+        private bool _h1TciMoxAsserting = false;
+        private bool _h1TciTuneActive = false;
+        // H2: the TX tag is the last accepted transmitter. TCI (50001..50008) sets
+        // this on PTT/TUNE; it stays after unkey and overrides the tick tag until a
+        // native console TX tag change. Headless digital TX needs it to persist too.
+        private bool _h1TciTxTagValid = false;
+        private int _h1TciTxTagRx = -1;
+        private bool _h1TciTxTagSub = false;
         // H1 (user 2026-11-20): the sub state a receiver carried when it was switched off,
         // handed back when it returns - symmetric for RX1 and RX2. The transmit tag is NOT
         // moved back on switch-on (user round 2): it only moves when a receiver is switched
@@ -10897,6 +10913,7 @@ for (int zr = 0; zr < 8; zr++)
                 // H2 DEC5: the caption marker must sit on the VFO the PTT really keys - with RX1
                 // off the saved A-side tick keys RX2, so the RX1 cell must not claim the tag.
                 int h1effCellTx = H1EffectiveTxMask();
+                int h1TciClaim = H1BuildTciRxClaimMask();
                 
 for (int r = 0; r < 8; r++)
                 {
@@ -10913,8 +10930,8 @@ for (int r = 0; r < 8; r++)
                         { Display.H1CellSecondText[0] = VFOASubFreq.ToString("f6"); Display.H1CellSecondKind[0] = 1; }
                         else if (chkSubVFOATX != null && chkSubVFOATX.Checked && VFOASubFreq > 1.0)
                         { Display.H1CellSecondText[0] = VFOASubFreq.ToString("f6"); Display.H1CellSecondKind[0] = 2; }
-                        Display.H1RowTxMask[0] = (chkSubVFOATX != null && chkSubVFOATX.Checked) ? 2
-                            : ((chkVFOATX != null && chkVFOATX.Checked) ? 1 : 0);
+                        Display.H1RowTxMask[0] = (h1effCellTx & 2) != 0 ? 2
+                            : ((h1effCellTx & 1) != 0 ? 1 : 0);
                         Display.H1RowSubEnabled[0] = Display.SubRX1Enabled;
                         // H2 parity (A5): a split SPLIT-on-sub transmit stays inside the cell.
                         if (chkSubVFOATX != null && chkSubVFOATX.Checked
@@ -10939,8 +10956,8 @@ for (int r = 0; r < 8; r++)
                         else if (chkSubVFOBTX != null && chkSubVFOBTX.Checked && rx2_enabled && VFOBSubFreq > 1.0)
                         { Display.H1CellSecondText[1] = VFOBSubFreq.ToString("f6"); Display.H1CellSecondKind[1] = 2; }
                         Display.H1RowTxMask[1] = !rx2_enabled ? 0
-                            : ((chkSubVFOBTX != null && chkSubVFOBTX.Checked) ? 2
-                                : ((chkVFOBTX != null && chkVFOBTX.Checked) ? 1 : 0));
+                            : ((h1effCellTx & 8) != 0 ? 2
+                                : ((h1effCellTx & 4) != 0 ? 1 : 0));
                         Display.H1RowSubEnabled[1] = Display.SubRX2Enabled;
                         if (chkSubVFOBTX != null && chkSubVFOBTX.Checked
                             && !(chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked)
@@ -10971,16 +10988,21 @@ for (int r = 0; r < 8; r++)
                     // The TX tag can be a spare receiver's main or sub window, not
                     // only a TCI/digital TX slice. The caption and SWR/FWD cell
                     // meter must follow that tag as they do for DDC1/DDC2.
-                    Display.H1CellTx[r] = (_h1VoiceTxRx == r)
-                        || (TxArbiter.Instance.ActiveDigitalRx == r);
+                    int h1Dig = TxArbiter.Instance.ActiveDigitalRx;
+                    Display.H1CellTx[r] = _h1TciTxTagValid
+                        ? (_h1TciTxTagRx == r)
+                        : ((_h1VoiceTxRx == r) || (h1Dig == r));
                     Display.H1RowTci[r] = slice.HasConsumer(SliceConsumer.TciAudio) || slice.HasConsumer(SliceConsumer.TciIq);
-                    Display.H1RowTxMask[r] = (_h1VoiceTxRx == r) ? (_h1VoiceTxSub ? 2 : 1) : 0;
+                    Display.H1RowTxMask[r] = _h1TciTxTagValid
+                        ? (_h1TciTxTagRx == r ? (_h1TciTxTagSub ? 2 : 1) : 0)
+                        : ((_h1VoiceTxRx == r) ? (_h1VoiceTxSub ? 2 : 1)
+                            : (h1Dig == r ? (TxArbiter.GetRxTxSource(r) ? 2 : 1) : 0));
                     // H1 (bug fix 2026-11-12): keep the two windows' RX tags independent.
                     // slice.IsStreamingAudio is true when EITHER window's audio is in the
                     // mix (the GUI consumer is per slice), so a sub-only listen lit the
                     // main window's RX tag too. Publish one mask bit per window instead.
-                    Display.H1CellAudio[r] = (_h1SpareListenMask & (1 << (2 * r))) != 0;
-                    Display.H1RowSubAudio[r] = (_h1SpareListenMask & (1 << (2 * r + 1))) != 0;
+                    Display.H1CellAudio[r] = ((_h1SpareListenMask | h1TciClaim) & (1 << (2 * r))) != 0;
+                    Display.H1RowSubAudio[r] = ((_h1SpareListenMask | h1TciClaim) & (1 << (2 * r + 1))) != 0;
 
                     HeadlessSubRX.State sub = HeadlessSubRX.Get(r);
                     if (sub.Enabled && sub.FilterHigh - sub.FilterLow < 10)
@@ -11622,6 +11644,9 @@ for (int r = 0; r < 8; r++)
         private void H1TxTickChanged(object sender, EventArgs e)
         {
             if (_h1TxTicksGuard) return;
+            // H2: a native tick choice moves the TX tag; TCI's accepted PTT/TUNE
+            // sets its own overlay through H1SetTxSource (flagged selecting).
+            if (!_h1TciSelectingTx) H1ClearTciTxTag();
             CheckBox c = sender as CheckBox;
             if (_h1VoiceTxRx < 0)
             {
@@ -11649,6 +11674,7 @@ for (int r = 0; r < 8; r++)
 
         private void H1ToggleVoiceTxSlice(int row, bool sub)
         {
+            H1ClearTciTxTag();
             if (row < 2 || row > 7)
             {
                 H1SpacePttTrace("voice TX: select a spare cell (RX1/RX2 use the VFO TX ticks)");
@@ -11694,6 +11720,11 @@ for (int r = 0; r < 8; r++)
         {
             try
             {
+                // H2: a native console key is a newer transmitter than any TCI tag.
+                // A TCI 50001 MOX/TUNE has TCIPTT set; do not clear its overlay.
+                // (No ActiveDigitalRx test: native MOX preempts digital TX and must clear.)
+                if (newMox && !_h1TciMoxAsserting && !TCIPTT && !_h1TciTuneActive)
+                    H1ClearTciTxTag();
                 if (newMox)
                 {
                     if (_h1VoiceTxRx < 2) return;
@@ -11870,6 +11901,7 @@ for (int r = 0; r < 8; r++)
         // restores the transmit ticks that were armed before.
         private void H1ToggleSpareSubVfoTx(int row)
         {
+            H1ClearTciTxTag();
             if (row < 2 || row > 7) return;
             if (_h1VoiceTxKeyed)
             {
@@ -11941,6 +11973,7 @@ for (int r = 0; r < 8; r++)
         // them. The display already draws the split TX crosshair for these ticks.
         private void H1ToggleCellSubVfoTx(int row)
         {
+            H1ClearTciTxTag();
             if (row != 0 && row != 1) return;
             int subBit = row == 0 ? 2 : 8;
             int mainBit = row == 0 ? 1 : 4;
@@ -12493,20 +12526,100 @@ for (int r = 0; r < 8; r++)
         {
             if (family != 0 && family != 1) return;
             if (family == 1 && !rx2_enabled) return;
-            if (family == 0)
+            // TCI's accepted PTT/TUNE selects the TX tick; its own idle commands are
+            // handled as pending state by the TCI listener and never reach here.
+            _h1TciSelectingTx = true;
+            try
             {
-                if (sub) chkSubVFOATX.Checked = true;
-                else chkVFOATX.Checked = true;
-                return;
+                if (family == 0)
+                {
+                    if (sub) chkSubVFOATX.Checked = true;
+                    else chkVFOATX.Checked = true;
+                    return;
+                }
+                if (sub)
+                {
+                    // arm SPLT first: the SubVFOB tick handler rejects a programmatic
+                    // arm while neither SPLT nor a running SubRX2 is behind it.
+                    if (!chkVFOSplit.Checked) chkVFOSplit.Checked = true;
+                    chkSubVFOBTX.Checked = true;
+                }
+                else chkVFOBTX.Checked = true;
             }
-            if (sub)
-            {
-                // arm SPLT first: the SubVFOB tick handler rejects a programmatic
-                // arm while neither SPLT nor a running SubRX2 is behind it.
-                if (!chkVFOSplit.Checked) chkVFOSplit.Checked = true;
-                chkSubVFOBTX.Checked = true;
-            }
-            else chkVFOBTX.Checked = true;
+            finally { _h1TciSelectingTx = false; }
+        }
+
+        // H2: the frequency/band a TCI client's pending TX VFO would use. Used for
+        // its tx_source/tx_frequency echoes before PTT/TUNE applies the tick.
+        public double H1TxSourceFrequencyMHz(int family, bool sub, out Band band)
+        {
+            double mhz;
+            if (family == 1) mhz = sub ? VFOBSubFreq : VFOBFreq;
+            else mhz = sub ? VFOASubFreq : VFOAFreq;
+            if (mhz <= 0.0) mhz = TXFreq;
+            band = BandByFreq(mhz, tx_xvtr_index, current_region);
+            return mhz;
+        }
+
+        // H2: TCI split changes update the SPLT display/state without arming the
+        // sub TX tick - the TX tag stays where the last transmitter left it.
+        public void H1SetSplitFromTci(bool value)
+        {
+            if (VFOSplit == value) return;
+            _h1TciSplitSuppressTicks = true;
+            try { VFOSplit = value; }
+            finally { _h1TciSplitSuppressTicks = false; }
+        }
+
+        // H2: apply a TCI client's TX source only when its PTT/TUNE is accepted.
+        // rx is the console receiver (0=RX1, 1=RX2); sub selects SubVFOA/SubVFOB.
+        public void H1ApplyTciTx(int rx, bool sub)
+        {
+            if (rx < 0 || rx > 1) return;
+            H1SetTxSource(rx, sub);
+            H1SetTciTxTag(rx, sub);
+        }
+
+        // H2: TX-tag overlay for TCI transmits. It is display state only; the
+        // headless TxArbiter keys the rig, while 50001/50002 normal ticks are set
+        // separately by H1ApplyTciTx. The tag persists after unkey.
+        public void H1SetTciTxTag(int rx, bool sub)
+        {
+            if (rx < 0 || rx > 7) return;
+            _h1TciTxTagValid = true;
+            _h1TciTxTagRx = rx;
+            _h1TciTxTagSub = sub;
+            H1RxWindowSync();
+            if (Display.H1EightRows) H1PublishCellMeters();
+            try { pnlDisplay?.Invalidate(); } catch { }
+        }
+
+        public void H1ClearTciTxTag()
+        {
+            if (!_h1TciTxTagValid) return;
+            _h1TciTxTagValid = false;
+            _h1TciTxTagRx = -1;
+            _h1TciTxTagSub = false;
+            H1RxWindowSync();
+            if (Display.H1EightRows) H1PublishCellMeters();
+            try { pnlDisplay?.Invalidate(); } catch { }
+        }
+
+        // H2: run a TCI MOX/TUNE change so H1VoiceTxMoxChanged does not clear the
+        // TCI TX tag as if it were a native console key.
+        public void H1SetTciMox(bool mox)
+        {
+            _h1TciMoxAsserting = true;
+            try { if (MOX != mox) TCIPTT = mox; }
+            finally { _h1TciMoxAsserting = false; }
+        }
+
+        public void H1SetTciTune(bool tune)
+        {
+            _h1TciTuneActive = tune;
+            _h1TciMoxAsserting = true;
+            try { if (TUN != tune) TUN = tune; }
+            finally { _h1TciMoxAsserting = false; }
         }
 
         public void H1GetTxSource(out int family, out bool sub)
@@ -32891,6 +33004,56 @@ for (int r = 0; r < 8; r++)
                 H1ApplyRxGain(3);
         }
 
+        // H2: TCI RX-tag claims. A connected TCI audio/IQ consumer shows an RX tag
+        // on its receiver (and its sub when that sub is running) in normal/full
+        // window, WITHOUT touching the local audio/listen path or VAC routing.
+        public void H1TciRxClaim(int rx, bool on)
+        {
+            if (rx < 0 || rx > 7) return;
+            lock (_h1TciRxClaimLock)
+            {
+                if (on) { if (_h1TciRxClaimCount[rx] < 10000) _h1TciRxClaimCount[rx]++; }
+                else if (_h1TciRxClaimCount[rx] > 0) _h1TciRxClaimCount[rx]--;
+            }
+            H1TciRxClaimsRefresh();
+        }
+
+        public void H1TciRxClaimsRefresh()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(H1TciRxClaimsRefresh)); } catch { }
+                return;
+            }
+            try { H1RxWindowSync(); } catch { }
+            if (Display.H1EightRows)
+            {
+                try { H1PublishCellMeters(); } catch { }
+            }
+            try { pnlDisplay?.Invalidate(); } catch { }
+        }
+
+        private int H1BuildTciRxClaimMask()
+        {
+            int mask = 0;
+            lock (_h1TciRxClaimLock)
+            {
+                for (int r = 0; r < 8; r++)
+                {
+                    if (_h1TciRxClaimCount[r] <= 0) continue;
+                    mask |= 1 << (2 * r);
+                    bool subOn;
+                    if (r == 0) subOn = chkEnableMultiRX != null && chkEnableMultiRX.Checked;
+                    else if (r == 1) subOn = rx2_enabled && ((chkEnableMultiRX2 != null && chkEnableMultiRX2.Checked)
+                        || HeadlessSubRX.IsEnabled(1));
+                    else subOn = HeadlessSubRX.IsEnabled(r);
+                    if (subOn) mask |= 1 << (2 * r + 1);
+                }
+            }
+            return mask;
+        }
+
         // H1 (user 2026-11-28): a TCI client started/stopped an RX audio stream.
         // Re-gate the console receivers so the TCI tap is audible without the GUI
         // RX tags, and silent again once the client stops.
@@ -32915,6 +33078,14 @@ for (int r = 0; r < 8; r++)
         // tag then, otherwise a 40M RX1-off console reads "TRANSMIT RX1" while TX keys RX2.
         private int H1EffectiveTxMask()
         {
+            // H2: the last accepted TCI transmit owns the displayed TX tag until a
+            // native console TX tag change clears the overlay.
+            if (_h1TciTxTagValid)
+            {
+                if (_h1TciTxTagRx == 0) return _h1TciTxTagSub ? 2 : 1;
+                if (_h1TciTxTagRx == 1) return _h1TciTxTagSub ? 8 : 4;
+                return 0;
+            }
             int tx = 0;
             if (chkVFOATX != null && chkVFOATX.Checked) tx |= 1;
             if (chkSubVFOATX != null && chkSubVFOATX.Checked) tx |= 2;
@@ -32939,6 +33110,8 @@ for (int r = 0; r < 8; r++)
             if (chkSubRX1MUT != null && !chkSubRX1MUT.Checked && !chkMUT.Checked) audio |= 2;
             if (rx2_enabled && chkVAC2MUT != null && !chkVAC2MUT.Checked && !chkRX2Mute.Checked) audio |= 4;
             if (rx2_enabled && chkSubRX2MUT != null && !chkSubRX2MUT.Checked && !chkRX2Mute.Checked) audio |= 8;
+            // H2: RX tags also show TCI receiver consumers (display-only union).
+            audio |= H1BuildTciRxClaimMask();
 
             int tx = H1EffectiveTxMask();
 
@@ -33127,7 +33300,7 @@ for (int r = 0; r < 8; r++)
                         for (int side = 0; side < 2; side++)
                         {
                             int bit = 2 * r + side;
-                            if ((_h1SpareListenMask & (1 << bit)) == 0) continue;
+                            if (((_h1SpareListenMask | H1BuildTciRxClaimMask()) & (1 << bit)) == 0) continue;
                             double f;
                             if (side == 0)
                             {
@@ -51328,7 +51501,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
             // arms SubVFOA, releasing it returns the transmit frequency to VFO A, and any
             // other armed tick is released either way. SPLIT changes made BY the tick
             // handlers skip this block through the flag.
-            if (!_bUpdatingTxTicks)
+            if (!_bUpdatingTxTicks && !_h1TciSplitSuppressTicks)
             {
                 _bUpdatingTxTicks = true;
                 if (chkVFOSplit.Checked)
@@ -51408,7 +51581,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
             }
 
             //[2.10.1.0] MW0LGE apply a quick shift
-            SetQuickSplit();
+            if (!_h1TciSplitSuppressTicks) SetQuickSplit();   // H2: TCI idle SPLT is display-only until PTT/TUNE
             //
 
             if (rx2_enabled)
@@ -52390,6 +52563,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
                 MultiRxHandlers?.Invoke(1, chkEnableMultiRX.Checked, _oldMultiRX, VFOASubFreq, nb, RX2Enabled);
                 _oldMultiRX = chkEnableMultiRX.Checked;
             }
+            H1TciRxClaimsRefresh();   // H2: TCI RX tag of RX1/SubRX1 follows this sub state
         }
 
         // ==================================================================
@@ -52497,6 +52671,7 @@ private readonly int[] _h1BaseFftSize = new int[8];
             updateSubVFOBTxTick();
 
             UpdateVFOBSub();
+            H1TciRxClaimsRefresh();   // H2: TCI RX tag of RX2/SubRX2 follows this sub state
         }
 
         private bool _old_pan_swap = false;
@@ -65772,8 +65947,33 @@ private void incrementMutliMeterDisplayModeRX2()
             HeadlessSliceManager.Instance.SliceModeChanged += (rx, mode) => UpdateDigitalSlicesStatus();
             HeadlessSliceManager.Instance.SliceStreamingChanged += (rx, streaming) => UpdateDigitalSlicesStatus();
             TxArbiter.Instance.DigitalTxStateChanged += (rx) => UpdateDigitalSlicesStatus();
+            TxArbiter.Instance.DigitalTxStateChanged += H1TciDigitalTxStateChanged;   // H2: TCI TX tag, persistent after unkey
 
             UpdateDigitalSlicesStatus();
+        }
+
+        // H2: a TCI digital TX (50002..50008) accepted by TxArbiter sets the TX tag
+        // on its receiver/main-sub. The tag persists when the key is released so the
+        // full-window monitor keeps showing the last transmitter.
+        private void H1TciDigitalTxStateChanged(int rx)
+        {
+            try
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                if (InvokeRequired)
+                {
+                    BeginInvoke(new Action<int>(H1TciDigitalTxStateChanged), rx);
+                    return;
+                }
+                if (rx >= 1) H1SetTciTxTag(rx, TxArbiter.GetRxTxSource(rx));
+                else
+                {
+                    H1RxWindowSync();
+                    if (Display.H1EightRows) H1PublishCellMeters();
+                }
+                try { pnlDisplay?.Invalidate(); } catch { }
+            }
+            catch { }
         }
 
         private void UpdateDigitalSlicesStatus()

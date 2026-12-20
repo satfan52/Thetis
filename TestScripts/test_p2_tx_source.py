@@ -58,6 +58,27 @@ def main():
         app.pan.center_hz = 14_074_000.0
         app.pan.vfo_hz = 14_074_000.0
 
+        # ---------- H2: RX tags in the MiniTCI tuning windows ----------
+        app.pan.sub_hz = 14_076_000.0
+        app.pan.sub_filt = (150, 2800)
+        app.connected = True
+        app._connected_port = 50001
+        app._trx_idx = 0
+        app.sub_enabled = False
+        app._refresh_rx_headings()
+        check("RX badge on main RX row when connected", app.rx_tag_lbl.cget("text"), "RX")
+        check("SubRX badge hidden when SUB off", app.sub_rx_tag_lbl.cget("text"), "")
+        app.sub_enabled = True
+        app._sub_refresh_ui()
+        check("SubRX badge shown when SUB on", app.sub_rx_tag_lbl.cget("text"), "RX")
+        check("RX passband tags: main + sub when SUB on",
+              [t[2] for t in app._rx_window_tags()], ["RX", "RX"])
+        app.sub_enabled = False
+        app._sub_refresh_ui()
+        check("RX passband tags: main only when SUB off",
+              [t[2] for t in app._rx_window_tags()], ["RX"])
+        check("TX is not labelled in MiniTCI", hasattr(app, "tx_tag_lbl"), False)
+
         # ---------- UI ----------
         check("TX VFO combo exists", hasattr(app, "tx_source_box"), True)
         check("TX frequency readout exists", hasattr(app, "tx_freq_lbl"), True)

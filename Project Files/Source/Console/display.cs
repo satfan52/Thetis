@@ -7690,6 +7690,11 @@ namespace Thetis
             bool txCell = H1CellTxActive && H1CellTx[r];
             bool txMainSel = (H1RowTxMask[r] & 1) != 0;
             bool txSubSel = (H1RowTxMask[r] & 2) != 0;
+            // H2: the TX tag follows the main/sub selection (SPLIT included); only
+            // fall back to the old whole-cell tag when no selection mask exists.
+            bool txMasked = txMainSel || txSubSel;
+            bool txMainDraw = txMasked ? txMainSel : txCell;
+            bool txSubDraw = txMasked ? txSubSel : txCell;
             bool audioCell = H1CellAudio[r];
             bool subAudioCell = H1RowSubAudio[r];
 
@@ -7709,7 +7714,7 @@ namespace Thetis
             H1RowWinRight[r] = Math.Max(fl, fr);
             bool h1xbMain = ((h1_cell_crossband_mask >> (2 * r)) & 1) != 0;
             H1DrawCellWindow(H1RowWinLeft[r], H1RowWinRight[r], cellW, rowH, specH,
-                m_bDX2_display_filter_brush, txCell || txMainSel, audioCell, false, h1xbMain);
+                m_bDX2_display_filter_brush, txMainDraw, audioCell, false, h1xbMain);
 
             // H2 A3 (DEC3): a running sub draws its window over both panes; a TX-only sub VFO
             // (sub receiver off) is the SPLIT transmit window - it uses the cell's own current
@@ -7722,7 +7727,7 @@ namespace Thetis
                 H1RowSubWinRight[r] = Math.Max(sl, sr);
                 bool h1xbSub = ((h1_cell_crossband_mask >> (2 * r + 1)) & 1) != 0;
                 H1DrawCellWindow(H1RowSubWinLeft[r], H1RowSubWinRight[r], cellW, rowH, specH,
-                    m_bDX2_sub_rx_filter_brush, txCell || txSubSel, subAudioCell, true, h1xbSub);
+                    m_bDX2_sub_rx_filter_brush, txSubDraw, subAudioCell, true, h1xbSub);
             }
             else if (txSubSel)
             {

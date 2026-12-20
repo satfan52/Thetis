@@ -1013,6 +1013,8 @@ namespace Thetis
         private readonly bool[] _wantsAudio = new bool[2];
         // Branch G: per-client IQ stream request state
         private readonly bool[] _wantsIQ = new bool[2];
+        // H2: this client's TCI RX-tag claim on the server's base receiver.
+        private bool _rxClaimActive = false;
         // Branch G: IQ rate cap for headless ports (configurable via iq_samplerate cmd).
         // 96000 keeps bandwidth at ~0.77 MB/s per streaming receiver.
         public int IQSampleRate { get; private set; } = 96000;
@@ -1305,6 +1307,15 @@ namespace Thetis
             _sendThread.Start();
         }
 
+        private void UpdateTciRxClaim()
+        {
+            bool on = _wantsAudio[0] || _wantsAudio[1] || _wantsIQ[0] || _wantsIQ[1];
+            if (on == _rxClaimActive) return;
+            _rxClaimActive = on;
+            Console host = HeadlessTciManager.Instance.Console;
+            if (host != null) host.H1TciRxClaim(_server.BaseRxIndex, on);
+        }
+
         public void Close()
         {
             _stop = true;
@@ -1326,6 +1337,9 @@ namespace Thetis
             // Branch G: stop IQ streaming state on disconnect
             _wantsIQ[0] = false;
             _wantsIQ[1] = false;
+            _wantsAudio[0] = false;
+            _wantsAudio[1] = false;
+            UpdateTciRxClaim();
         }
 
         private void SendLoop()
@@ -1837,6 +1851,7 @@ namespace Thetis
                     case "audio_start":
                         _wantsAudio[0] = true;
                         _wantsAudio[1] = true;
+                        UpdateTciRxClaim();
                         HeadlessSliceManager.Instance.ActivateAudio(_server.BaseRxIndex);
                         SendTextFrame("audio_start:0;");
                         break;
@@ -1844,6 +1859,7 @@ namespace Thetis
                     case "audio_stop":
                         _wantsAudio[0] = false;
                         _wantsAudio[1] = false;
+                        UpdateTciRxClaim();
                         lock (_audioLock)
                         {
                             _audioBufCount = 0;
@@ -2000,6 +2016,7 @@ namespace Thetis
                             if (args.Length >= 2 && bool.TryParse(args[1], out bool subOn))
                             {
                                 bool ok = HeadlessSubRX.SetEnabled(_server.BaseRxIndex, subOn);
+                                try { HeadlessTciManager.Instance.Console?.H1TciRxClaimsRefresh(); } catch { }
                                 _server.BroadcastText($"subrx:0,{HeadlessSubRX.IsEnabled(_server.BaseRxIndex).ToString().ToLowerInvariant()};");
                                 if (!ok) SendTextFrame("subrx:0,false;");
                             }
@@ -2597,6 +2614,7 @@ case "sub_follow":
                             if (iqTrxStart >= 0 && iqTrxStart <= 1)
                             {
                                 _wantsIQ[iqTrxStart] = true;
+                                UpdateTciRxClaim();
                                 // Branch G fix: ensure the slice/DDC is running even when
                                 // no audio client is connected (CW Skimmer case)
                                 HeadlessSliceManager.Instance.ActivateIQ(_server.BaseRxIndex);
@@ -2609,6 +2627,7 @@ case "sub_follow":
                         if (args.Length > 0 && int.TryParse(args[0], out int iqTrxStop))
                         {
                             if (iqTrxStop >= 0 && iqTrxStop <= 1) _wantsIQ[iqTrxStop] = false;
+                            UpdateTciRxClaim();
                             SendTextFrame($"iq_stop:{iqTrxStop};");
                             if (!_server.IsTrxStreamingIQ(0))
                             {

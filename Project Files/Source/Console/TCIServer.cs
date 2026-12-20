@@ -796,6 +796,13 @@ namespace Thetis
         // H1: true while this client holds the console's TCI key (TCIPTT). Used
         // to release the transmitter if the client vanishes mid-transmission.
         private bool m_assertedTciPtt = false;
+        // H2: TCI TX selection and SPLIT are pending state until PTT/TUNE. Idle
+        // tx_source/split_enable must not move the Thetis TX tag or arm the tick.
+        private bool m_tciTxSourceKnown = false;
+        private int m_tciTxSourceFamily = 0;
+        private bool m_tciTxSourceSub = false;
+        private bool m_tciSplitKnown = false;
+        private bool m_tciSplitRequested = false;
         private int m_txQueuedComplexSamples = 0;
         private bool m_seenModernTxAudioNegotiation = false;
         private readonly clsTCISensorManager m_sensorManager = new clsTCISensorManager();
@@ -1218,7 +1225,12 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
 		{
 			if (m_disconnected) return;
 			bool bSplit = consoleThreadSafe.VFOSplit;
-			sendSplit(rx-1, bSplit);
+			m_tciSplitKnown = true;
+			m_tciSplitRequested = bSplit;
+			// H2: TRX1 clients live on rx=1; the old rx-1-only echo left them
+			// without split updates. Send both receiver frames, gated like the banner.
+			sendSplit(0, bSplit);
+			sendSplit(1, bSplit && consoleThreadSafe.RX2Enabled);
 		}
         public void MuteChanged(int rx, bool newState)
         {
@@ -3192,8 +3204,29 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
             if (tciAudioWanted != null)
             {
                 foreach (int tciAudioRx in tciAudioWanted)
+                {
                     TCPIPtciServer.SetTciAudioRequested(tciAudioRx, false);
+                    Console cs = consoleThreadSafe;
+                    if (cs != null) cs.H1TciRxClaim(tciAudioRx, false);   // H2: release RX tag
+                }
                 server?.RefreshTciAudioGains();
+            }
+            System.Collections.Generic.List<int> tciIqWanted = null;
+            lock (m_objStreamLock)
+            {
+                if (m_iqStreamEnabled.Count > 0)
+                {
+                    tciIqWanted = new System.Collections.Generic.List<int>(m_iqStreamEnabled);
+                    m_iqStreamEnabled.Clear();
+                }
+            }
+            if (tciIqWanted != null)
+            {
+                foreach (int tciIqRx in tciIqWanted)
+                {
+                    Console cs = consoleThreadSafe;
+                    if (cs != null) cs.H1TciRxClaim(tciIqRx, false);   // H2: release RX tag
+                }
             }
             clearRxAudioStreamState();
             server?.ReleaseActiveTxAudioListener(this);
@@ -3439,8 +3472,19 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
                         }
                     }
 					if (rx == 0 || rx == 1)
-						if(consoleThreadSafe.VFOSplit != bSplit)
-							consoleThreadSafe.VFOSplit = bSplit;
+					{
+						// H2: SPLT is displayed/synced immediately, but the sub TX tick
+						// and TX tag do not move until this client's PTT/TUNE is accepted.
+						m_tciSplitKnown = true;
+						m_tciSplitRequested = bSplit;
+						if (!m_tciTxSourceKnown)
+						{
+							m_tciTxSourceKnown = true;
+							m_tciTxSourceFamily = TciActiveRxFamily();
+						}
+						m_tciTxSourceSub = bSplit;
+						RunOnConsole(c => c.H1SetSplitFromTci(bSplit));
+					}
 				}
 			}
 			else if(args.Length == 1)
@@ -4377,23 +4421,28 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
 						}
 					}
 
-					if (effectiveRx == 0)
+					// H2 strict TX-tag rule: only an accepted PTT applies the pending
+					// TX VFO/SPLIT and moves the tag; idle commands stay pending.
+					if (bMox)
 					{
-						if (!consoleThreadSafe.VFOATX)
-							consoleThreadSafe.VFOATX = true;
-
-						if (consoleThreadSafe.MOX != bMox)
-							consoleThreadSafe.TCIPTT = bMox;
-                        m_assertedTciPtt = bMox;
+						int effRx = (effectiveRx == 1 && consoleThreadSafe.RX2Enabled) ? 1 : 0;
+						// RX1 off + RX2 on: the console keys RX2 even for a TRX0 request.
+						if (effRx == 0 && !consoleThreadSafe.RX1Active && consoleThreadSafe.RX2Enabled) effRx = 1;
+						bool sub = TciTxSubWanted(effRx);
+						m_tciTxSourceKnown = true;
+						m_tciTxSourceFamily = effRx;
+						m_tciTxSourceSub = sub;
+						RunOnConsole(c =>
+						{
+							c.H1ApplyTciTx(effRx, sub);
+							c.H1SetTciMox(true);
+						});
+						m_assertedTciPtt = true;
 					}
-                    else if (effectiveRx == 1 && consoleThreadSafe.RX2Enabled)
-                    {
-						if (!consoleThreadSafe.VFOBTX)
-							consoleThreadSafe.VFOBTX = true;
-
-						if (consoleThreadSafe.MOX != bMox)
-							consoleThreadSafe.TCIPTT = bMox;
-                        m_assertedTciPtt = bMox;
+					else
+					{
+						RunOnConsole(c => c.H1SetTciMox(false));
+						m_assertedTciPtt = false;
 					}
 
                     if (!bMox)
@@ -5285,12 +5334,10 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
                         sendTune(rx, false);
                         return;
                     }
+                    // H2 strict TX-tag rule: TUNE applies the pending TX VFO/SPLIT
+                    // and moves the TX tag only when this tune request is accepted.
                     if (tune && consoleThreadSafe != null)
                     {
-                        // H1 (user 2026-11-28): a TCI Tune request names the
-                        // transmitting receiver; select its TX VFO exactly like
-                        // a TCI MOX does, so a GUI window TX tag is not a
-                        // prerequisite for a TCI client's Tune carrier.
                         int effectiveRx = rx;
                         if (effectiveRx == 0 && consoleThreadSafe.RX2Enabled)
                         {
@@ -5302,27 +5349,25 @@ public void MfjState(int link, int relay, int relayActual, int pwrcycle, int ptt
                             }
                             if (onlyRx2Audio) effectiveRx = 1;
                         }
-                        if (effectiveRx == 0)
+                        int effRx = (effectiveRx == 1 && consoleThreadSafe.RX2Enabled) ? 1 : 0;
+                        if (effRx == 0 && !consoleThreadSafe.RX1Active && consoleThreadSafe.RX2Enabled) effRx = 1;
+                        bool sub = TciTxSubWanted(effRx);
+                        m_tciTxSourceKnown = true;
+                        m_tciTxSourceFamily = effRx;
+                        m_tciTxSourceSub = sub;
+                        RunOnConsole(c =>
                         {
-                            if (!consoleThreadSafe.VFOATX)
-                                consoleThreadSafe.VFOATX = true;
-                        }
-                        else if (consoleThreadSafe.RX2Enabled)
-                        {
-                            if (!consoleThreadSafe.VFOBTX)
-                                consoleThreadSafe.VFOBTX = true;
-                        }
-                        else if (!consoleThreadSafe.VFOATX)
-                        {
-                            consoleThreadSafe.VFOATX = true;   // RX2 off: use RX1
-                        }
+                            bool wasTuned = c.TUN;
+                            if (!wasTuned) c.H1ApplyTciTx(effRx, sub);
+                            c.H1SetTciTune(true);
+                        });
                         TciLog.Log("[TCIServer.handleTune] tune=" + tune + " rx=" + rx
-                            + " effectiveRx=" + effectiveRx
-                            + " VFOATX=" + consoleThreadSafe.VFOATX
-                            + " VFOBTX=" + consoleThreadSafe.VFOBTX);
+                            + " effectiveRx=" + effRx + " sub=" + sub);
                     }
-					if(consoleThreadSafe.TUN != tune)
-						consoleThreadSafe.TUN = tune;
+                    else if (consoleThreadSafe != null)
+                    {
+                        RunOnConsole(c => c.H1SetTciTune(false));
+                    }
                 }
 			}
             else if(args.Length == 1)
@@ -6031,20 +6076,77 @@ private void handleTXFilterBandEx(string[] args)
             catch { }
         }
 
+        // H2: helper state for the strict TX-tag rule.
+        private bool TciSplitWanted()
+        {
+            if (m_tciSplitKnown) return m_tciSplitRequested;
+            Console c = consoleThreadSafe;
+            return c != null && c.VFOSplit;
+        }
+
+        private bool TciTxSubWanted(int effectiveRx)
+        {
+            if (TciSplitWanted()) return true;
+            return m_tciTxSourceKnown && m_tciTxSourceFamily == effectiveRx && m_tciTxSourceSub;
+        }
+
+        private int TciActiveRxFamily()
+        {
+            lock (m_objStreamLock)
+            {
+                bool a0 = m_audioStreamEnabled.Contains(0) || m_iqStreamEnabled.Contains(0);
+                bool a1 = m_audioStreamEnabled.Contains(1) || m_iqStreamEnabled.Contains(1);
+                if (a1 && !a0) return 1;
+            }
+            return 0;
+        }
+
+        private void TciNoteActiveReceiver(int receiver)
+        {
+            if (receiver == 1 && !m_tciTxSourceKnown)
+            {
+                // H2: starting MiniTCI on 50001 TRX1 implies RX2 is its TX receiver
+                // (pending only - the console TX tag does not move until it transmits).
+                m_tciTxSourceKnown = true;
+                m_tciTxSourceFamily = 1;
+                Console c = consoleThreadSafe;
+                m_tciTxSourceSub = c != null && c.VFOSplit;
+            }
+        }
+
+        private void TciSendTxSourceEcho()
+        {
+            int outFam = 0;
+            bool outSub = false;
+            if (m_tciTxSourceKnown)
+            {
+                outFam = m_tciTxSourceFamily;
+                outSub = m_tciTxSourceSub;
+            }
+            else
+            {
+                RunOnConsole(c => c.H1GetTxSource(out outFam, out outSub));
+            }
+            sendTextFrame($"tx_source:{outFam},{(outSub ? 1 : 0)};");
+        }
+
         // P2: TCI TX source selection - mirrors the normal view's four TX ticks.
         // tx_source:<family>,<sub>  with family 0 = VFO A / SubVFO A, 1 = VFO B / SubVFO B.
         private void handleTxSource(string[] args)
         {
+            // H2 strict TX-tag rule: remember the client's TX VFO choice but do
+            // not set the console tick here. The tick/tag is armed only when the
+            // client's PTT/TUNE is accepted (handleTrxMessage/handleTune), so an
+            // idle MiniTCI/WSJT-X selection never moves the Thetis TX tag.
             if (args != null && args.Length >= 2
                 && int.TryParse(args[0], out int fam) && int.TryParse(args[1], out int sub)
                 && (fam == 0 || fam == 1) && (sub == 0 || sub == 1))
             {
-                RunOnConsole(c => c.H1SetTxSource(fam, sub == 1));
+                m_tciTxSourceKnown = true;
+                m_tciTxSourceFamily = fam;
+                m_tciTxSourceSub = sub == 1;
             }
-            int outFam = 0;
-            bool outSub = false;
-            RunOnConsole(c => c.H1GetTxSource(out outFam, out outSub));
-            sendTextFrame($"tx_source:{outFam},{(outSub ? 1 : 0)};");
+            TciSendTxSourceEcho();
             SendTxFrequencyNow();
         }
 
@@ -6054,12 +6156,27 @@ private void handleTXFilterBandEx(string[] args)
             Band band = Band.FIRST;
             bool rx2 = false;
             bool vfob = false;
+            bool pending = m_tciTxSourceKnown;
+            int pfam = m_tciTxSourceFamily;
+            bool psub = m_tciTxSourceSub;
             RunOnConsole(c =>
             {
-                hz = (long)(c.TXFreq * 1e6);
-                band = c.TXBand;
-                rx2 = c.RX2Enabled;
-                vfob = c.VFOBTX;
+                if (pending)
+                {
+                    // H2: echo the pending TCI TX VFO's frequency while the console
+                    // TX tag stays at the last transmitter until PTT/TUNE.
+                    double mhz = c.H1TxSourceFrequencyMHz(pfam, psub, out band);
+                    hz = (long)(mhz * 1e6);
+                    rx2 = c.RX2Enabled;
+                    vfob = pfam == 1;
+                }
+                else
+                {
+                    hz = (long)(c.TXFreq * 1e6);
+                    band = c.TXBand;
+                    rx2 = c.RX2Enabled;
+                    vfob = c.VFOBTX;
+                }
             });
             sendTXFrequencyChanged(hz, band, rx2, vfob);
         }
@@ -7296,10 +7413,17 @@ private void handleTXFilterBandEx(string[] args)
         {
             if (args.Length != 1) return;
             if (!int.TryParse(args[0], out int receiver)) return;
+            bool changed;
             lock (m_objStreamLock)
             {
-                if (enable) m_iqStreamEnabled.Add(receiver);
-                else m_iqStreamEnabled.Remove(receiver);
+                if (enable) changed = m_iqStreamEnabled.Add(receiver);
+                else changed = m_iqStreamEnabled.Remove(receiver);
+            }
+            if (changed)
+            {
+                Console cs = consoleThreadSafe;
+                if (cs != null) cs.H1TciRxClaim(receiver, enable);   // H2: TCI RX tag
+                if (enable) TciNoteActiveReceiver(receiver);
             }
 			// not used atm due to the TCI protocol not having per RX IQ sample rate
 			// here for the future
@@ -7395,10 +7519,17 @@ private void handleTXFilterBandEx(string[] args)
             TciLog.Log($"[TCIServer.handleAudioStart] args={(args != null ? string.Join(",", args) : "null")}, enable={enable}");
             if (args.Length != 1) return;
             if (!int.TryParse(args[0], out int receiver)) return;
+            bool changed;
             lock (m_objStreamLock)
             {
-                if (enable) m_audioStreamEnabled.Add(receiver);
-                else m_audioStreamEnabled.Remove(receiver);
+                if (enable) changed = m_audioStreamEnabled.Add(receiver);
+                else changed = m_audioStreamEnabled.Remove(receiver);
+            }
+            if (changed)
+            {
+                Console cs = consoleThreadSafe;
+                if (cs != null) cs.H1TciRxClaim(receiver, enable);   // H2: TCI RX tag
+                if (enable) TciNoteActiveReceiver(receiver);
             }
 
             // H1 (user 2026-11-28): tell the console the TCI RX audio consumer

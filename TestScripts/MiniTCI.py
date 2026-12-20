@@ -542,6 +542,7 @@ class PanFall(tk.Canvas):
         self.sub_hz = 0.0       # absolute; 0 = hidden
         self.sub_filt = (150, 2800)
         self.tx_window_fn = None  # app supplies (tx_hz, filter_low, filter_high)
+        self.rx_tag_fn = None     # H2: app supplies [(hz, filt, "RX"), ...] for RX tags
         self._bg_rgb = None        # Thetis skin background, built on first draw
         self.ct_mode = 0           # Thetis ClickTuneMode: 0 off, 1 yellow RX, 2 blue sub
         self.ct_x = -1             # mouse X of the long click-tune cursor, -1 hidden
@@ -998,6 +999,24 @@ class PanFall(tk.Canvas):
                                  fill="#ff4040", width=1)
         # ---- Thetis filter edges + click-tune long cursor ----
         self._draw_filter_edges()
+        # ---- H2: RX window tags (Thetis uses the same small green RX tag; the
+        # TX tag is a Thetis normal/full-window feature and is not drawn here) ----
+        try:
+            _rtags = self.rx_tag_fn() if self.rx_tag_fn else []
+        except Exception:
+            _rtags = []
+        for _rhz, _rfilt, _rlabel in _rtags:
+            try:
+                _rx1 = self.f2x(_rhz + _rfilt[0])
+                _rx2 = self.f2x(_rhz + _rfilt[1])
+                _rl, _rr = min(_rx1, _rx2), max(_rx1, _rx2)
+                if _rr < 0 or _rl > CANVAS_W:
+                    continue
+                _rx = (max(0.0, _rl) + min(float(CANVAS_W), _rr)) / 2.0
+                self.create_text(_rx, 8, text=_rlabel, anchor="n", fill="#137a35",
+                                 font=("Segoe UI", 7, "bold"))
+            except Exception:
+                pass
         self._draw_ct_crosshair()
 
 
@@ -1808,6 +1827,7 @@ class MiniTCI(tk.Tk):
         self.pan = PanFall(self.sec_display)
         self.pan.pack(fill="both", expand=True, padx=10, pady=4)
         self.pan.tx_window_fn = self._tx_window
+        self.pan.rx_tag_fn = self._rx_window_tags
         self._ct_mode = 0          # Thetis ClickTuneMode: 0 off, 1 yellow, 2 blue
         self._ct_press = False
         self.pan.bind("<Button-1>", self._pan_click)
@@ -1884,6 +1904,9 @@ class MiniTCI(tk.Tk):
         self.sec_vfoa = self._section(left, "3 · RX1 (reception)")
         a1 = self._row(self.sec_vfoa)
         # (band, DDS and CTUN live in section 1 - both receiver blocks stay identical)
+        self.rx_tag_lbl = tk.Label(a1, text="", bg=C["panel"], fg="#137a35",
+                                   font=("Segoe UI", 9, "bold"))
+        self.rx_tag_lbl.pack(side="left", padx=(2, 2))
         self.lbl_rx3 = ttk.Label(a1, text="RX1", font=("Segoe UI", 9, "bold"))
         self.lbl_rx3.pack(side="left", padx=(2, 6))
         self.freq_lbl = tk.Label(a1, text="A 14.074.000", bg=C["panel"], fg=C["tune"],
@@ -1970,6 +1993,9 @@ class MiniTCI(tk.Tk):
         # and AGC. Constraint: it runs inside VFO A's slice, one DDC.
         self.sec_sub = self._section(left, "4 · SubRX1 (reception)")
         b1 = self._row(self.sec_sub)
+        self.sub_rx_tag_lbl = tk.Label(b1, text="", bg=C["panel"], fg="#137a35",
+                                       font=("Segoe UI", 9, "bold"))
+        self.sub_rx_tag_lbl.pack(side="left", padx=(2, 2))
         self.lbl_rx4 = ttk.Label(b1, text="SubRX1", font=("Segoe UI", 9, "bold"))
         self.lbl_rx4.pack(side="left", padx=(2, 6))
         self.vfo_lbl = tk.Label(b1, text="7.076.000", bg=C["panel"], fg="#0055aa",
@@ -3587,6 +3613,34 @@ class MiniTCI(tk.Tk):
             return (self.sub_hz, edges[0], edges[1])
         return (self.freq_hz, edges[0], edges[1])
 
+    def _rx_window_tags(self):
+        """H2: RX tags for this client's tuning windows. RX = connected receiver;
+        the SubRX window is tagged only while Sub is on. No TX tag here (Thetis
+        normal/full window own that)."""
+        if not getattr(self, "connected", False):
+            return []
+        out = []
+        try:
+            center = getattr(self.pan, "center_hz", 0) or 0
+            if center and self.pan.vfo_hz:
+                out.append((self.pan.vfo_hz, self.pan.filt, "RX"))
+            if self.sub_enabled and center and self.pan.sub_hz:
+                out.append((self.pan.sub_hz, self.pan.sub_filt, "RX"))
+        except Exception:
+            pass
+        return out
+
+    def _refresh_rx_tag_labels(self):
+        """H2: the RX badges in the two frequency rows follow connection/SUB."""
+        if not hasattr(self, "rx_tag_lbl"):
+            return
+        try:
+            self.rx_tag_lbl.config(text="RX" if self.connected else "")
+            self.sub_rx_tag_lbl.config(
+                text="RX" if (self.connected and self.sub_enabled) else "")
+        except tk.TclError:
+            pass
+
     def _rx_number(self):
         """Thetis receiver number for the labels: 50001 TRX 0 = RX1, 50001
         TRX 1 = RX2, and each headless port 5000N serves RXn. While connected it
@@ -3631,6 +3685,7 @@ class MiniTCI(tk.Tk):
         self.sub_eq_btn.config(text=f"=RX{n}")
         self.tx_src_lbl.config(
             text=("TX on SubRX" if self.split else "TX on RX") + str(n))
+        self._refresh_rx_tag_labels()
 
     def _station_send(self, what):
         """A click on one of the station pills: ask the SERVER to drive the console's
@@ -5094,6 +5149,7 @@ class MiniTCI(tk.Tk):
             fg=C["red"] if self.split else C["dim"])
         self.pan.sub_hz = self.sub_hz if on else 0.0
         self.pan.sub_filt = self.sub_filt
+        self._refresh_rx_tag_labels()
 
     def _sub_toggle(self):
         if not self.connected:
