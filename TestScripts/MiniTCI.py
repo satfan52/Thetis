@@ -2743,14 +2743,29 @@ class MiniTCI(tk.Tk):
             pass
 
     def _derive_tx_freq(self):
-        """TX frequency known from local state, or None when only the server knows."""
+        """TX frequency known from local state, or None when only the server knows.
+
+        On 50001 the four TX ticks are global: family 0 (VFO A / SubVFOA) belongs
+        to RX1 and family 1 (VFO B / SubVFOB) to RX2. A client showing RX1 (TRX 0)
+        only knows RX1's VFO A and SubVFOA; RX2's VFO B / SubVFOB frequencies come
+        from the server's tx_frequency echo. Deriving SubVFOB from the RX1 sub
+        frequency made the TX window jump between the two on every poll.
+        """
         try:
-            if getattr(self, "tx_source_sub", False):
-                return int(self.sub_hz) if self.sub_hz else None
-            if getattr(self, "_is_full_tci", False) and getattr(self, "tx_source_family", 0) == 1:
-                if getattr(self, "_trx_idx", 0) == 1:
-                    return int(self.freq_hz)      # TRX 1 = RX2's VFO B
-                return getattr(self, "_tx_freq_echo_hz", None)   # RX1's B family = RX2 frequencies
+            sub = bool(getattr(self, "tx_source_sub", False))
+            fam = 1 if getattr(self, "tx_source_family", 0) else 0
+            echo = getattr(self, "_tx_freq_echo_hz", None)
+            if not getattr(self, "_is_full_tci", False):
+                if sub:
+                    return int(self.sub_hz) if self.sub_hz else echo
+                return int(self.freq_hz)
+            my_rx = 1 if getattr(self, "_trx_idx", 0) == 1 else 0
+            side_rx = 1 if fam == 1 else 0
+            if my_rx != side_rx:
+                # the other receiver's VFOs are only known to the server
+                return echo
+            if sub:
+                return int(self.sub_hz) if self.sub_hz else echo
             return int(self.freq_hz)
         except (TypeError, ValueError):
             return None

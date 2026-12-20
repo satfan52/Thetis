@@ -130,6 +130,37 @@ def main():
         tw = app._tx_window()
         check("TX window derives from sub_hz", tw[0], 7_076_000)
 
+        # ---------- 50001 cross-receiver TX ticks: TRX0 with RX2 SubVFOB ----------
+        app._is_full_tci = True
+        app._trx_idx = 0
+        app.freq_hz = 7_155_022
+        app.sub_hz = 7_128_111
+        app._handle({"tx_frequency_ex": "7179522,b40m,true,false"})
+        app._handle({"tx_source": "1,1"})
+        for _ in range(3):
+            app._update_tx_freq_local()
+        check("TRX0 SubVFOB keeps server TX freq (no jump to RX1 sub)", app.tx_freq_hz, 7_179_522)
+        check("TRX0 SubVFOB window uses server TX freq", app._tx_window()[0], 7_179_522)
+        app._handle({"tx_frequency_ex": "7148453,b40m,true,true"})
+        app._handle({"tx_source": "1,0"})
+        app._update_tx_freq_local()
+        check("TRX0 VFO B uses server echo, not RX1 VFO A", app.tx_freq_hz, 7_148_453)
+        app._handle({"tx_frequency_ex": "7128111,b40m,true,false"})
+        app._handle({"tx_source": "0,1"})
+        app._update_tx_freq_local()
+        check("TRX0 SubVFOA derives local RX1 sub", app.tx_freq_hz, 7_128_111)
+        # TRX1: family 1 belongs to this receiver, so local VFO B / sub are right
+        app._trx_idx = 1
+        app.freq_hz = 7_148_453
+        app.sub_hz = 7_179_522
+        app._handle({"tx_frequency_ex": "7179522,b40m,true,true"})
+        app._handle({"tx_source": "1,1"})
+        app._update_tx_freq_local()
+        check("TRX1 SubVFOB derives local RX2 sub", app.tx_freq_hz, 7_179_522)
+        app._trx_idx = 0
+        app.freq_hz = 7_155_022
+        app.sub_hz = 7_128_111
+
         # ---------- connect query burst ----------
         app._is_full_tci = True
         app.connected = True
